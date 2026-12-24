@@ -23,18 +23,36 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false))
   }, [])
 
+  const applyAuthSession = (data) => {
+    if (data?.token && data?.user) {
+      setAuthToken(data.token)
+      setUser(data.user)
+      return data.user
+    }
+    return null
+  }
+
   const signin = async (credentials) => {
     const data = await api.signin(credentials)
-    setAuthToken(data.token)
-    setUser(data.user)
-    return data.user
+    return applyAuthSession(data)
+  }
+
+  const sendLoginOtp = async (email) => {
+    return api.sendLoginOtp({ email })
+  }
+
+  const verifyLoginOtp = async (email, otp) => {
+    const data = await api.verifyLoginOtp({ email, otp })
+    return applyAuthSession(data)
   }
 
   const signup = async (payload) => {
-    const data = await api.signup(payload)
-    setAuthToken(data.token)
-    setUser(data.user)
-    return data.user
+    return api.signup(payload)
+  }
+
+  const verifySignupOtp = async (email, otp) => {
+    const data = await api.verifySignupOtp({ email, otp })
+    return applyAuthSession(data)
   }
 
   const signout = async () => {
@@ -60,7 +78,10 @@ export function AuthProvider({ children }) {
         loading,
         isAuthenticated: Boolean(user),
         signin,
+        sendLoginOtp,
+        verifyLoginOtp,
         signup,
+        verifySignupOtp,
         signout,
         refreshUser,
       }}

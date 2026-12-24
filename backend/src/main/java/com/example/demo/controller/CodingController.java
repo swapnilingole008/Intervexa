@@ -5,6 +5,7 @@ import java.util.*;
 import org.springframework.web.bind.annotation.*;
 
 import com.example.demo.Entity.User;
+import com.example.demo.service.AiService;
 import com.example.demo.service.AuthUserHelper;
 import com.example.demo.service.CodingService;
 import com.example.demo.service.MlMockService;
@@ -16,15 +17,18 @@ public class CodingController {
     private final AuthUserHelper authUserHelper;
     private final CodingService codingService;
     private final MlMockService mlMockService;
+    private final AiService aiService;
 
     public CodingController(
             AuthUserHelper authUserHelper,
             CodingService codingService,
-            MlMockService mlMockService
+            MlMockService mlMockService,
+            AiService aiService
     ) {
         this.authUserHelper = authUserHelper;
         this.codingService = codingService;
         this.mlMockService = mlMockService;
+        this.aiService = aiService;
     }
 
     @GetMapping("/coding/meta")
@@ -135,9 +139,10 @@ public class CodingController {
         String action = String.valueOf(body.getOrDefault("action", "hint"));
         String language = String.valueOf(body.getOrDefault("language", "javascript"));
         String userCode = String.valueOf(body.getOrDefault("userCode", ""));
+        String customPrompt = body.get("customPrompt") == null ? "" : String.valueOf(body.get("customPrompt"));
         int hintLevel = body.get("currentHintLevel") instanceof Number n ? n.intValue() : 1;
 
-        return mlMockService.answerCodingAssistant(
+        return aiService.answerCodingAssistant(
                 action,
                 problemId,
                 String.valueOf(problem.get("title")),
@@ -146,6 +151,7 @@ public class CodingController {
                 (List<Map<String, String>>) problem.get("examples"),
                 language,
                 userCode,
+                customPrompt,
                 hintLevel
         );
     }

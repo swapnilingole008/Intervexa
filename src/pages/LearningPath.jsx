@@ -133,44 +133,7 @@ export default function LearningPath() {
         </div>
       </div>
 
-      {/* 2. AI Diagnostic Gap Recommendation Alert */}
-      <div className="card card-hover relative overflow-hidden rounded-3xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-indigo-500/10 p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3.5">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-amber-500/20 text-amber-500 border border-amber-500/30">
-              <Sparkles size={20} />
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-amber-500">
-                  AI Diagnostic Insight
-                </span>
-                <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-[10px] font-bold text-purple-600">
-                  Readiness Score: 87%
-                </span>
-              </div>
-              <h3 className="mt-0.5 text-sm font-bold text-white sm:text-base">
-                Target Gap Detected: Dynamic Programming (2D Grids)
-              </h3>
-              <p className="mt-1 text-xs text-slate-300 max-w-2xl">
-                ML diagnostic projections indicate targeted practice in 2D memoization and Knapsack patterns will elevate your FAANG onsite readiness score above 90%.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => handleEnroll('dp-mastery', 'Dynamic Programming & Recursion Sprint')}
-              className="btn-grad flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-md"
-            >
-              <Zap size={14} />
-              <span>Enroll in AI Sprint</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Active Enrolled Track Deep-Dive */}
+      {/* 2. Active Enrolled Track Deep-Dive */}
       <div className="card rounded-3xl p-6 sm:p-8 space-y-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-purple-500/15 pb-5">
           <div className="space-y-1">

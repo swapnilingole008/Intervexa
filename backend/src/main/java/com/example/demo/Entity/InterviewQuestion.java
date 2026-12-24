@@ -48,6 +48,18 @@ public class InterviewQuestion {
     @Column(length = 50)
     private String questionType;
 
+    @Column(length = 50)
+    private String questionSource; // CURATED_TOPIC, AI_GENERATED_COMPANY_STYLE, ADAPTIVE_FOLLOW_UP
+
+    @Column(columnDefinition = "TEXT")
+    private String expectedConcepts;
+
+    @Column(columnDefinition = "TEXT")
+    private String hintText;
+
+    @Column(columnDefinition = "LONGTEXT")
+    private String explanationText;
+
     private LocalDateTime createdAt;
 
     @PrePersist

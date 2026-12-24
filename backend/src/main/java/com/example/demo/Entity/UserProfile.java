@@ -62,4 +62,7 @@ public class UserProfile {
 
     @Column(columnDefinition = "TEXT")
     private String bio;
+
+    @Column(columnDefinition = "LONGTEXT")
+    private String avatarUrl;
 }

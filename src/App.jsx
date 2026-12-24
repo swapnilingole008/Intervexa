@@ -7,9 +7,12 @@ import SignIn from './pages/SignIn.jsx'
 import SignUp from './pages/SignUp.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import InterviewSetup from './pages/InterviewSetup.jsx'
+import InterviewSession from './pages/InterviewSession.jsx'
+import InterviewHistory from './pages/InterviewHistory.jsx'
 import CodingPractice from './pages/CodingPractice.jsx'
 import CodingWorkspace from './pages/CodingWorkspace.jsx'
 import Profile from './pages/Profile.jsx'
+import AccountSettings from './pages/AccountSettings.jsx'
 import Performance from './pages/Performance.jsx'
 import LearningPath from './pages/LearningPath.jsx'
 import Placeholder from './pages/Placeholder.jsx'
@@ -45,12 +48,13 @@ export default function App() {
           >
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/mock-interview" element={<InterviewSetup />} />
-            <Route path="/mock-interview/session" element={<Placeholder title="Interview Session" />} />
+            <Route path="/mock-interview/session" element={<InterviewSession />} />
             <Route path="/coding-practice" element={<CodingPractice />} />
             <Route path="/performance" element={<Performance />} />
             <Route path="/learning-path" element={<LearningPath />} />
-            <Route path="/interview-history" element={<Placeholder title="Interview History" />} />
+            <Route path="/interview-history" element={<InterviewHistory />} />
             <Route path="/my-profile" element={<Profile />} />
+            <Route path="/settings" element={<AccountSettings />} />
             <Route path="/:slug" element={<Placeholder />} />
           </Route>
         </Routes>

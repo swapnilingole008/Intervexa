@@ -27,13 +27,18 @@ const req = async (path, opts = {}) => {
 
   if (!res.ok) {
     let message = `Request failed with status ${res.status}`
+    let errData = {}
     try {
-      const errBody = await res.json()
-      message = errBody.message || errBody.error || message
+      errData = await res.json()
+      message = errData.message || errData.error || message
     } catch {
       // ignore non-JSON body
     }
-    throw new Error(message)
+    const err = new Error(message)
+    err.status = res.status
+    err.code = errData.code
+    err.data = errData
+    throw err
   }
 
   const text = await res.text()
@@ -44,9 +49,13 @@ export const api = {
   // Public Landing
   getPublicLanding: () => req('/public/landing'),
 
-  // Auth
+  // Auth & SMTP OTP
   signup: (payload) => req('/auth/signup', { method: 'POST', body: JSON.stringify(payload) }),
+  verifySignupOtp: (payload) => req('/auth/verify-signup-otp', { method: 'POST', body: JSON.stringify(payload) }),
+  resendOtp: (payload) => req('/auth/resend-otp', { method: 'POST', body: JSON.stringify(payload) }),
   signin: (payload) => req('/auth/signin', { method: 'POST', body: JSON.stringify(payload) }),
+  sendLoginOtp: (payload) => req('/auth/login-otp/send', { method: 'POST', body: JSON.stringify(payload) }),
+  verifyLoginOtp: (payload) => req('/auth/login-otp/verify', { method: 'POST', body: JSON.stringify(payload) }),
   forgotPassword: (payload) => req('/auth/forgot-password', { method: 'POST', body: JSON.stringify(payload) }),
   signout: () => req('/auth/signout', { method: 'POST' }),
   me: () => req('/auth/me'),
@@ -58,14 +67,21 @@ export const api = {
 
   // Mock Interviews & Resume & Companies
   getCompanies: () => req('/companies'),
+  getCompanyPrep: (company) => req(`/companies/${encodeURIComponent(company)}/prep`),
   uploadResume: (file) => {
     const f = new FormData()
     f.append('file', file)
     return req('/resume', { method: 'POST', body: f })
   },
   startInterview: (cfg) => req('/interviews/start', { method: 'POST', body: JSON.stringify(cfg) }),
+  getInterviewSession: (sessionId) => req(`/interviews/${sessionId}`),
   submitInterviewAnswer: (sessionId, payload) =>
     req(`/interviews/${sessionId}/answer`, { method: 'POST', body: JSON.stringify(payload) }),
+  sendLiveInterviewTurn: (sessionId, payload) =>
+    req(`/interviews/${sessionId}/chat`, { method: 'POST', body: JSON.stringify(payload) }),
+  completeInterviewSession: (sessionId) =>
+    req(`/interviews/${sessionId}/complete`, { method: 'POST' }),
+  getInterviewReport: (sessionId) => req(`/interviews/${sessionId}/report`),
   getInterviewHistory: () => req('/interviews/history'),
 
   // Coding Practice
@@ -111,10 +127,14 @@ export const api = {
   registerContest: (slug) => req(`/contests/${encodeURIComponent(slug)}/register`, { method: 'POST' }),
   getContestLeaderboard: () => req('/contests/leaderboard'),
 
-  // Profile
+  // Profile & Account Settings
   getProfile: (year = 2026) => req(`/profile?year=${year}`),
   updateProfile: (profile) => req('/profile', { method: 'PUT', body: JSON.stringify(profile) }),
   getContributionHeatmap: (year = 2026) => req(`/profile/heatmap?year=${year}`),
+  verifyCurrentPassword: (currentPassword) =>
+    req('/profile/verify-password', { method: 'POST', body: JSON.stringify({ currentPassword }) }),
+  changePassword: (payload) =>
+    req('/profile/change-password', { method: 'POST', body: JSON.stringify(payload) }),
 
   // Performance Analytics
   getPerformance: () => req('/performance'),

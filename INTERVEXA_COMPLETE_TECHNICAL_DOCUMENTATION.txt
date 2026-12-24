@@ -1,0 +1,910 @@
+================================================================================
+INTERVEXA AI INTERVIEW PORTAL — COMPLETE TECHNICAL DOCUMENTATION
+================================================================================
+Generated strictly from actual repository source code, configurations,
+entities, controllers, services, repositories, and React components.
+Repository root: d:\mitaoe\mitaoe_super30\intervexa-ai
+Documentation file: INTERVEXA_COMPLETE_TECHNICAL_DOCUMENTATION.txt
+
+No secrets, passwords, or private keys are included in this document.
+
+================================================================================
+1. PROJECT OVERVIEW
+================================================================================
+
+What is Intervexa?
+  Intervexa AI is a full-stack AI mock interview and coding practice portal.
+  It combines:
+    - Email/password authentication with Gmail SMTP 6-digit OTP verification
+      and stateless JWT sessions stored in MySQL (revocable on sign-out).
+    - PDF/DOCX resume upload, text extraction, AI analysis, and lightweight
+      in-process keyword RAG retrieval.
+    - Voice-first adaptive AI mock interviews (Web Speech API STT/TTS on the
+      browser + local Ollama qwen3:1.7b on the backend) with Learning Mode
+      (mentor explanations) and Assessment Mode (strict evaluator).
+    - Company-specific interview blueprints (11 companies) and an
+      evidence-based Company Readiness Percentage.
+    - A LeetCode-style Coding Practice Arena with Monaco Editor, local
+      multi-language harness execution (JavaScript, Python, Java, C++),
+      visible/hidden test cases, submissions, bookmarks, daily challenge,
+      topic progress, streaks, contribution heatmap, and an AI Coding Copilot.
+
+Main Technology Stack (verified from package.json and backend/pom.xml):
+  Frontend (Vite + React SPA, default dev port 5173):
+    - react ^18.3.1, react-dom ^18.3.1
+    - react-router-dom ^6.28.0
+    - vite ^5.4.11, @vitejs/plugin-react ^4.3.4
+    - tailwindcss ^3.4.17, postcss ^8.4.49, autoprefixer ^10.4.20
+    - @monaco-editor/react ^4.7.0 (Coding Workspace editor)
+    - lucide-react ^0.460.0 (icons)
+    - recharts ^2.13.3 (analytics/charts)
+    - Browser Web Speech API (SpeechRecognition / webkitSpeechRecognition &
+      window.speechSynthesis) for voice-only mock interviews
+
+  Backend (Spring Boot Maven app, port 8080):
+    - Spring Boot parent: 4.1.2
+    - Java compiler target: 17 (runs on host OpenJDK 25.0.1)
+    - spring-boot-starter-webmvc (REST APIs + embedded Tomcat 11)
+    - spring-boot-starter-data-jpa (Hibernate ORM 7.x)
+    - spring-boot-starter-security (stateless filter chain + BCrypt)
+    - spring-boot-starter-validation
+    - spring-boot-starter-mail (Gmail SMTP port 587)
+    - mysql-connector-j (runtime JDBC driver)
+    - org.apache.pdfbox:pdfbox:3.0.4 (PDF resume text extraction)
+    - org.apache.poi:poi-ooxml:5.3.0 (DOCX resume text extraction)
+    - Lombok (compile-time boilerplate generation)
+    - Jackson 3 (tools.jackson.databind.ObjectMapper)
+
+  Database:
+    - MySQL 8.0 (schema name: intervexa)
+    - JPA ddl-auto=update plus SQL scripts in backend/database/
+
+  AI Engine:
+    - Local Ollama HTTP API (http://localhost:11434/api/chat)
+    - Default model: qwen3:1.7b (configured via app.ai.ollama.* properties)
+    - NO external cloud LLM API (OpenAI/Gemini/Claude) is integrated.
+    - NO separate Python FastAPI AI microservice is integrated.
+
+  Code Execution:
+    - Local OS ProcessBuilder execution via CodeExecutionService.java
+      (node, python/python3, javac + java, g++).
+    - NO Judge0 or external execution API is integrated.
+    - NO Docker container sandbox is integrated.
+
+================================================================================
+2. COMPLETE SYSTEM ARCHITECTURE
+================================================================================
+
+High-Level Flow:
+  Browser (React + Vite on http://localhost:5173)
+        |
+        |  HTTP/JSON REST (fetch in src/data/api.js)
+        |  Header: Authorization: Bearer <JWT>
+        |  Base URL: VITE_API_URL or http://localhost:8080/api
+        v
+  Spring Boot Backend (port 8080)
+    - CORSFilter (allows http://localhost:* and http://127.0.0.1:*)
+    - JwtAuthFilter (validates HS256 JWT + checks auth_sessions revocation)
+    - Controllers (AuthController, InterviewController, CodingController,
+      DashboardController, LearningPathController, PerformanceController,
+      ProfileController, PublicLandingController, GlobalExceptionHandler)
+    - Services (AiService, OllamaClientService, AdaptiveInterviewService,
+      ResumeParserService, ResumeRagService, CompanyPrepService,
+      CodingService, CodeExecutionService, EmailService, ProfileService,
+      MlMockService, DataSeeder, AuthUserHelper)
+        |                     |                     |
+        v                     v                     v
+   MySQL 8.0            Local Ollama        Local OS Subprocesses
+   (intervexa)       (localhost:11434)     (node / python / javac+java / g++)
+   via JPA/Hibernate   via Java HttpClient   via ProcessBuilder (temp dir)
+
+Request-Response Lifecycle:
+  1. Frontend calls api.<method>() in src/data/api.js.
+  2. api.js reads JWT from localStorage key "iv_auth_token" and attaches
+     Authorization: Bearer <token>. For FormData uploads (resume), browser sets
+     multipart/form-data boundary automatically.
+  3. On backend, SecurityConfig permits /api/auth/signin, /api/auth/signup,
+     /api/auth/verify-signup-otp, /api/auth/resend-otp, /api/auth/login-otp/**,
+     /api/auth/forgot-password, /api/public/**, /error, and OPTIONS preflight.
+     Every other endpoint requires authentication.
+  4. JwtAuthFilter extracts Bearer token, validates HS256 signature and exp
+     claim (JwtService), computes HMAC-SHA256 hash of the token (CryptoService),
+     verifies an unrevoked, unexpired row exists in auth_sessions, loads User
+     from users table, and populates SecurityContextHolder.
+  5. Controller calls service layer -> JPA repositories -> MySQL, and (where
+     applicable) OllamaClientService -> localhost:11434/api/chat, or
+     CodeExecutionService -> OS process execution.
+  6. If backend returns HTTP 401, api.js clears iv_auth_token from localStorage.
+  7. GlobalExceptionHandler formats ResponseStatusException and
+     IllegalArgumentException into { status, error, message } JSON.
+
+================================================================================
+3. USER AUTHENTICATION
+================================================================================
+
+Status: IMPLEMENTED (with one caveat on Forgot Password — noted below).
+
+Files:
+  - backend/src/main/java/com/example/demo/controller/AuthController.java
+  - backend/src/main/java/com/example/demo/security/SecurityConfig.java
+  - backend/src/main/java/com/example/demo/security/JwtAuthFilter.java
+  - backend/src/main/java/com/example/demo/security/JwtService.java
+  - backend/src/main/java/com/example/demo/security/CryptoService.java
+  - backend/src/main/java/com/example/demo/service/EmailService.java
+  - backend/src/main/java/com/example/demo/Entity/User.java
+  - backend/src/main/java/com/example/demo/Entity/AuthSession.java
+  - backend/src/main/java/com/example/demo/Entity/EmailOtp.java
+
+Actual Endpoints:
+  - POST /api/auth/signup
+      Validates name (^[a-zA-Z ]+$, >=2 chars), email (contains "@"),
+      password (>=6 chars). Hashes password with BCrypt cost 12
+      (CryptoService.hashPassword). Saves user with emailVerified=false.
+      Generates & sends a 6-digit SIGNUP OTP via Gmail SMTP (EmailService).
+  - POST /api/auth/verify-signup-otp
+      Verifies OTP against email_otps. Sets emailVerified=true. Creates
+      default UserProfile, seeds starter weekly milestones, Blind 75 track
+      enrollment, and welcome notification. Sends welcome email asynchronously.
+      Issues JWT + persists AuthSession row.
+  - POST /api/auth/resend-otp
+      Resends SIGNUP or LOGIN 6-digit OTP.
+  - POST /api/auth/signin
+      Verifies email + BCrypt password. If emailVerified is false, sends a
+      SIGNUP OTP and returns HTTP 403 with code="EMAIL_NOT_VERIFIED".
+      Otherwise issues JWT, saves AuthSession, sends login alert email async.
+  - POST /api/auth/login-otp/send and POST /api/auth/login-otp/verify
+      Passwordless email OTP sign-in flow using purpose="LOGIN".
+  - POST /api/auth/forgot-password
+      NOTE (LIMITATION): Requires the user's CURRENT password (not an email
+      reset token/OTP), verifies it via BCrypt, and updates passwordHash.
+      Email-link or OTP-based forgotten-password reset is NOT IMPLEMENTED.
+  - POST /api/auth/signout
+      Computes HMAC-SHA256 hash of the Bearer token, looks up auth_sessions,
+      and sets revoked=true (server-side logout invalidation).
+  - GET /api/auth/me
+      Returns authenticated user DTO.
+
+JWT & Password Protection Details:
+  - Algorithm: Custom HMAC-SHA256 (HS256) in JwtService.java (no external
+    jjwt dependency). Claims: sub (userId), email, name, iat, exp.
+  - Constant-time signature verification via MessageDigest.isEqual.
+  - Session tracking: Raw JWT is NOT stored in MySQL; only its keyed
+    HMAC-SHA256 hex digest (tokenHash) is stored in auth_sessions.
+  - Password hashing: BCryptPasswordEncoder(12) (salted, adaptive cost 12).
+  - Additional crypto: CryptoService also implements AES-256-GCM authenticated
+    encryption ("ENCv1:" prefix + random 96-bit IV) and SHA-256 binary checksum
+    (used for uploaded resume fileHash).
+  - Frontend storage: localStorage key "iv_auth_token".
+
+================================================================================
+4. RESUME ANALYSIS AND RAG
+================================================================================
+
+Status: IMPLEMENTED (in-app Java keyword RAG — NO external vector database).
+
+Files:
+  - src/components/ResumeUpload.jsx
+  - src/pages/InterviewSetup.jsx
+  - backend/src/main/java/com/example/demo/controller/InterviewController.java
+  - backend/src/main/java/com/example/demo/service/ResumeParserService.java
+  - backend/src/main/java/com/example/demo/service/ResumeRagService.java
+  - backend/src/main/java/com/example/demo/service/AiService.java
+  - backend/src/main/java/com/example/demo/Entity/Resume.java
+  - backend/src/main/java/com/example/demo/Entity/ResumeAnalysis.java
+
+Step-by-Step Pipeline:
+  1. Upload UI (ResumeUpload.jsx + InterviewSetup.jsx):
+     - Accepts .pdf and .docx only, max 5 MB.
+     - While POST /api/resume is processing, "Launch Interview" is disabled
+       ("Processing Resume..."), and InterviewTypeSelector is hidden and
+       replaced with a "Resume-Based Interview Active" summary card.
+     - "Resume Parsed & Ready" is displayed only after backend parsing finishes.
+  2. Validation & Storage (ResumeParserService.java, InterviewController.java):
+     - Validates non-empty, <= 5 MB, extension .pdf or .docx.
+     - Computes SHA-256 checksum (fileHash) via CryptoService.sha256Hex.
+     - Saves raw file to disk under app.upload.dir (default ./uploads/resumes).
+  3. Text Extraction (ResumeParserService.java):
+     - PDF: Apache PDFBox 3.0.4 (Loader.loadPDF + PDFTextStripper).
+     - DOCX: Apache POI 5.3.0 (XWPFDocument + XWPFWordExtractor).
+     - Normalizes whitespace and caps extracted text at 12,000 characters.
+     - NOTE: Scanned image-only PDFs (OCR) are NOT IMPLEMENTED.
+  4. AI Resume Analysis (AiService.analyzeResume):
+     - Sends up to 4,500 chars to Ollama qwen3:1.7b in JSON mode
+       (temperature=0.45, num_predict=480).
+     - Requests keys: score (40-98), extractedSkills (CSV), missingSkills (CSV),
+       projects (array up to 4 items), experienceSummary, suggestions.
+     - Falls back to MlMockService.analyzeResumeStatic if Ollama is offline
+       or text is empty, clearly setting source="fallback:*".
+  5. Database Persistence:
+     - resumes table stores fileName, filePath, fileHash, extractedText,
+       parsedJson, status (ANALYZED).
+     - resume_analyses table stores score, extractedSkills, missingSkills,
+       suggestions linked to Resume.
+  6. Chunking & Retrieval (ResumeRagService.java):
+     - Vector Database (Chroma/Qdrant/Pinecone/FAISS): NOT IMPLEMENTED.
+     - Embedding Model: NOT IMPLEMENTED.
+     - Actual method: Lightweight in-memory Java keyword RAG (TF/IDF-weighted
+       token overlap + section boosts):
+         * chunkResume(text, 420, 80) splits text by recognized section headers
+           (Projects, Experience, Internships, Skills, Education, etc.) into
+           overlapping chunks (~420 chars max, 80-char overlap).
+         * retrieveRelevantContext(resume, query, topK) builds term frequencies
+           and document frequencies across chunks, scores query token matches
+           with (1 + ln(tf)) * (ln((N+1)/(df+0.5)) + 1), boosts Projects
+           (+1.4 to +2.4), Experience (+1.2 to +2.0), Skills (+0.9), and returns
+           up to topK concise snippets capped at 720 characters.
+         * buildResumeInterviewSeed(resume) builds a compact summary of up to
+           10 skills, 4 projects, and experienceSummary (capped at 620 chars).
+  7. How Resume Drives Interview Questions:
+     - When a resume is attached to POST /api/interviews/start:
+         * interviewType is automatically forced to "Resume-Based".
+         * Previous-session memory is intentionally SUPPRESSED so old session
+           topics never leak into the resume interview.
+         * technologies is backfilled from extractedSkills.
+         * Q1 opens warmly with a time-aware greeting + self-introduction.
+         * From Q2 onward, liveChatTurn calls
+           resumeRagService.retrieveRelevantContext(resume, topic + " " + transcript, 2)
+           and injects the retrieved excerpts into AdaptiveInterviewService.
+         * Resume-grounded questions are tagged questionSource="RESUME_RAG".
+
+================================================================================
+5. AI INTERVIEW SYSTEM
+================================================================================
+
+Status: IMPLEMENTED (voice-first live interview powered by local Ollama).
+
+Files:
+  - src/pages/InterviewSetup.jsx
+  - src/pages/InterviewSession.jsx
+  - src/pages/InterviewHistory.jsx
+  - src/assets/illustrations/Robot.jsx
+  - backend/src/main/java/com/example/demo/controller/InterviewController.java
+  - backend/src/main/java/com/example/demo/service/AdaptiveInterviewService.java
+  - backend/src/main/java/com/example/demo/service/OllamaClientService.java
+
+How an Interview Starts (POST /api/interviews/start):
+  1. Accepts type, experience, difficulty (Easy/Medium/Hard mapped to
+     BEGINNER/INTERMEDIATE/ADVANCED), company, sessionMode (LEARNING/ASSESSMENT),
+     jobRole, technologies, mode (VOICE/TEXT), optional resumeId.
+  2. Verifies resume ownership (user.id match) if resumeId is given.
+  3. Only if NO resume is uploaded, loads latest completed session summary
+     for cross-session continuity.
+  4. Initializes knowledgeProfile JSON (knownConcepts, masteredConcepts,
+     weakConcepts, unknownConcepts, revisionTopics).
+  5. Generates Q1 via AdaptiveInterviewService.buildWarmGreetingOpener(...)
+     (time-aware Good morning/afternoon/evening + user's first name + warm
+     self-introduction request).
+  6. Persists InterviewSession (status=IN_PROGRESS) and Question 1 in MySQL.
+
+Voice-Only Live Interview Room (InterviewSession.jsx):
+  - Pure speech-to-speech UI (no text input box). Uses browser Web Speech API:
+      * SpeechRecognition / webkitSpeechRecognition (continuous=true, interimResults=true)
+      * window.speechSynthesis for AI spoken replies
+  - Live animated Robot SVG sticker (src/assets/illustrations/Robot.jsx)
+    reacts visually to stages: speaking, listening, thinking, redirect, muted.
+  - NO auto-submit on short pauses: speech accumulates continuously and ONLY
+    submits when the candidate clicks "Done Speaking" (or "I don't know").
+  - 30-second no-voice watchdog (1s interval + TTS fallback timer): if zero
+    speech is detected for 30s while listening, shows a countdown badge and
+    automatically re-asks the question aloud.
+  - Pinned live voice caption strip sits directly above the controls bar
+    (always visible without scrolling), plus full untruncated AI text on the
+    stage and inner-container scrollable Reference Transcript below.
+  - Right panel displays live AI Interview Insights: turn progress, weighted
+    rubric scores, classification badge, feedback, detected gap, Knowledge
+    Profile chips, and company focus topics.
+  - Maximum turns per session: MAX_TURNS = 6 (backend clamps 3..12).
+
+How Student Answers Are Processed (POST /api/interviews/{sessionId}/chat):
+  1. Verifies session belongs to authenticated user (HTTP 403 otherwise).
+  2. Saves InterviewAnswer in MySQL (transcript, answerMode, durationSeconds).
+  3. Collects prior non-OFF_TOPIC turns (AdaptiveInterviewService sends last 4
+     turns as compact context: T1..T4, Q up to 160 chars, A up to 220 chars).
+  4. Retrieves up to 2 resume RAG chunks if session.resume is present.
+  5. Runs AdaptiveInterviewService.processAdaptiveTurn(...) with deterministic
+     pre-guards BEFORE calling Ollama:
+       - PATH 0A (META_QUESTION_PATTERN): e.g., "which question should I
+         answer?" / "two questions" -> apologizes, keeps single active question,
+         NOT marked OFF_TOPIC.
+       - PATH 0B (TOPIC_SWITCH_PATTERN): e.g., "can we ask on Java / React?" ->
+         switches focus to requested skill (supports STT variants like "reac"),
+         asks a clean skill question, NOT marked OFF_TOPIC.
+       - PATH 0C (PUSHBACK_PATTERN): e.g., "I already told you" -> apologizes
+         and advances to a new distinct progression question.
+       - PATH 1 (UNKNOWN_PATTERN / CONFUSION_PATTERN): e.g., "I don't know",
+         "explain this", "I am confused" -> NEVER marked OFF_TOPIC or 0%.
+         * ASSESSMENT mode: marks unanswered, does NOT reveal answer, steps
+           difficulty DOWN, moves to simpler question.
+         * LEARNING mode: uses Ollama (or PREREQUISITE_LADDER fallback) to give
+           a simple explanation + analogy, steps difficulty DOWN, asks a
+           simpler prerequisite question.
+       - PATH 2 (Actual attempt): Calls Ollama qwen3:1.7b
+         (temperature=0.45, num_predict=480, JSON mode).
+  6. Single-question enforcement: stripQuestionsFromReply(...) removes any
+     question sentence (containing "?") that qwen3:1.7b puts inside aiReply so
+     the AI ALWAYS asks strictly ONE question per turn.
+  7. Duplicate prevention: isDuplicateQuestion(...) rejects exact repeats,
+     >=62% token overlap, AND synonym-intent repeats (e.g., goal/objective/
+     purpose, stack/technology/architecture, challenge/bug/problem).
+  8. Adaptive difficulty stepping (DifficultyLevel enum):
+       - BEGINNER <-> INTERMEDIATE <-> ADVANCED
+       - weighted >= 75 or CORRECT: adds to masteredConcepts, steps UP.
+       - weighted < 50 or INCORRECT or CONCEPTUAL_CONFUSION: adds to
+         weakConcepts & revisionTopics, steps DOWN.
+       - UNKNOWN / CONFUSION: steps DOWN.
+       - OFF_TOPIC: keeps difficulty, keeps SAME active question, does NOT
+         increment turn counter, triggers spoken redirect.
+
+================================================================================
+6. AI ANSWER EVALUATION
+================================================================================
+
+Status: IMPLEMENTED.
+
+Responsible Classes & Methods:
+  - AdaptiveInterviewService.getWeightsForQuestionType(String questionType)
+  - AdaptiveInterviewService.processAdaptiveTurn(...)
+  - AdaptiveInterviewService.normalizeClassification(String raw)
+  - AdaptiveInterviewService.buildEvalMap(...)
+  - InterviewController.liveChatTurn(...) (persists AnswerEvaluation)
+  - InterviewController.finalizeSessionReport(...) (computes session averages)
+
+4 Evaluation Parameters (0 to 100 scale):
+  1. correctnessScore (Technical Correctness)
+  2. conceptualScore  (Conceptual Understanding)
+  3. relevanceScore   (Relevance to Question)
+  4. clarityScore     (Explanation & Clarity)
+
+Configurable Weights by Question Type (sum = 100%):
+  Question Type       | Correctness | Conceptual | Relevance | Clarity
+  --------------------+-------------+------------+-----------+---------
+  Standard Technical  |     40%     |    25%     |    20%    |   15%
+  Coding / DSA        |     50%     |    25%     |    15%    |   10%
+  System Design       |     35%     |    30%     |    20%    |   15%
+  HR / Behavioral     |     20%     |    25%     |    30%    |   25%
+
+Weighted Score Formula (per answer):
+  weightedScore = round_1_decimal(
+      correctnessScore * w_correctness
+    + conceptualScore  * w_conceptual
+    + relevanceScore   * w_relevance
+    + clarityScore     * w_clarity
+  )
+
+7 Response Classifications:
+  - CORRECT               (also forced when weightedScore >= 75 on non-intro turns)
+  - PARTIALLY_CORRECT     (default mid-range)
+  - INCORRECT
+  - UNKNOWN_NOT_ATTEMPTED (honest "I don't know"; scores=null, relevance=100)
+  - CONCEPTUAL_CONFUSION  (honest confusion/request explanation; scores=null, relevance=100)
+  - NEEDS_CLARIFICATION   (short/vague/meta/pushback/topic-switch)
+  - OFF_TOPIC             (unrelated chatter; or relevance < 30 && correctness < 25 && words >= 4)
+
+Anti-Inflation Deterministic Guards:
+  - wordCount < 4 (not UNKNOWN): forces NEEDS_CLARIFICATION; caps rel<=35,
+    corr<=25, conc<=25, clar<=35.
+  - wordCount < 7 and CORRECT (non-intro): downgrades to NEEDS_CLARIFICATION;
+    caps corr<=45, conc<=45.
+  - Criticism filter: strips "The candidate..." / "Your answer..." from
+    explanationText so evaluation remarks never render as teaching analogies.
+
+Final Interview Report Sub-Scores (InterviewController.finalizeSessionReport):
+  Excludes OFF_TOPIC answers:
+    overallScore        = mean(all non-null weightedScore)
+    technicalScore      = mean(all non-null correctnessScore)
+    problemSolvingScore = mean(all non-null conceptualScore) [fallback: technicalScore]
+    communicationScore  = mean(all non-null clarityScore) [fallback: overallScore]
+    codingScore         = live from MySQL CodingService.getStatistics(user):
+                          min(100, round((solvedCount * 100.0) / max(1, min(totalProblems, 10))))
+
+================================================================================
+7. CODING INTERVIEW MODULE (DEEP EXPLANATION — CODING PRACTICE WORKFLOW)
+================================================================================
+
+Status: IMPLEMENTED (with local execution caveats noted below).
+
+Frontend Files:
+  - src/pages/CodingPractice.jsx (problem list, filters, stats, daily challenge,
+    recommendations, contests, leaderboard, contribution heatmap)
+  - src/pages/CodingWorkspace.jsx (split-pane Monaco Editor IDE, test runner,
+    submissions tab, editorial tab, collapsible AI Coding Copilot drawer)
+  - src/components/CopilotMarkdown.jsx (renders Copilot Markdown + dark code
+    blocks with copy button, preserved indentation, and forced light text via
+    keep-white + inline color #f8fafc for light-mode compatibility)
+
+Backend Files:
+  - backend/src/main/java/com/example/demo/controller/CodingController.java
+  - backend/src/main/java/com/example/demo/service/CodingService.java
+  - backend/src/main/java/com/example/demo/service/CodeExecutionService.java
+  - backend/src/main/java/com/example/demo/service/AiService.java
+  - backend/src/main/java/com/example/demo/service/MlMockService.java
+  - backend/src/main/java/com/example/demo/Entity/CodingProblem.java
+  - backend/src/main/java/com/example/demo/Entity/CodingSubmission.java
+  - backend/src/main/java/com/example/demo/Entity/UserProblemCode.java
+  - backend/src/main/java/com/example/demo/Entity/CodingBookmark.java
+  - backend/src/main/java/com/example/demo/Entity/CodingContest.java
+  - backend/src/main/java/com/example/demo/Entity/ContestRegistration.java
+
+1. Which Code Editor Is Used?
+   - Monaco Editor via @monaco-editor/react (^4.7.0) inside CodingWorkspace.jsx.
+   - Code is auto-saved per (user, problem, language) in user_problem_codes via
+     PUT /api/coding/problems/{id}/code (also saved automatically on Run/Submit).
+
+2. Supported Programming Languages:
+   - JavaScript (node)
+   - Python (python on Windows, python3 on Linux/macOS)
+   - Java (javac -encoding UTF-8 + java -Xmx<memoryMb>m Main)
+   - C++ (g++ -std=c++17 -O2 main.cpp -o main.exe)
+   - Host Caveat: C:\MinGW\bin\g++.exe on this Windows machine fails with
+     "Illegal System DLL Relocation". CodeExecutionService explicitly detects
+     "dll relocation" in stderr and returns a clear message recommending
+     MSYS2/LLVM g++ or Docker.
+
+3. Which Compiler / Execution Engine Is Used?
+   - Judge0 integration: NOT IMPLEMENTED.
+   - Piston / JDoodle / remote sandbox API: NOT IMPLEMENTED.
+   - Docker container isolation: NOT IMPLEMENTED.
+   - Actual engine: Local OS subprocesses launched by Java ProcessBuilder inside
+     CodeExecutionService.java using a fresh temp directory
+     (Files.createTempDirectory("intervexa-exec-")), deleted recursively in a
+     finally block after execution.
+   - Config properties (application.properties):
+       app.code-exec.mode=auto (note: property is read, currently executes locally)
+       app.code-exec.timeout-seconds=5 (clamped 1..30s)
+       app.code-exec.memory-mb=256 (clamped 64..1024 MB; applied via -Xmx for Java)
+
+4. Complete Step-by-Step Coding Practice Workflow:
+   A. Browsing & Selecting Problems (CodingPractice.jsx):
+      - Calls GET /api/coding/meta (20 topics, 12 companies + colors).
+      - Calls GET /api/coding/problems?search&difficulty&topic&company&status&
+        bookmarksOnly&sortBy&sortOrder&page&pageSize.
+      - Backend filters coding_problems in memory, marks solved (any Accepted
+        submission by this user) and bookmarked (coding_bookmarks), sorts by
+        id / difficulty / acceptance, and paginates.
+      - Also loads GET /api/coding/daily, /api/coding/statistics,
+        /api/coding/topics, /api/coding/recommendations, /api/contests,
+        /api/contests/leaderboard.
+   B. Opening a Problem (CodingWorkspace.jsx):
+      - Calls GET /api/coding/problems/{id}.
+      - Loads description, inputFormat, outputFormat, constraints, examples,
+        visible testCases, editorial, starterCode (for all 4 langs), savedCode
+        (overrides starterCode if user previously edited/saved in
+        user_problem_codes), and user's prior submissions for this problem.
+      - Hidden test cases (hiddenTestCasesJson) are NOT returned to the client.
+   C. Harness Generation & Code Execution (CodeExecutionService.java):
+      - Each CodingProblem stores judgeMetaJson containing:
+          { "method": "...", "params": ["int[]", "int", ...], "returnType": "..." }
+      - Supported parameter/return types in generated harnesses:
+        int[], int, String, char[][], ListNode, boolean (plus default string).
+      - Generated harnesses wrap the user's Solution code:
+          * JS (main.js): Defines ListNode helpers, parses stdin lines via
+            JSON.parse, calls <method>(args), prints "\n__IV_RESULT__:" + JSON.stringify(res).
+          * Python (main.py): Imports typing/json/sys, defines ListNode helpers,
+            parses stdin lines via json.loads, calls Solution().<method>(args),
+            prints "\n__IV_RESULT__:" + json.dumps(res).
+          * Java (Solution.java + Main.java + optional ListNode.java):
+            Auto-prepends java.util.* / java.math.* if missing, parses stdin
+            lines (parseIntArray, parseString, parseCharGrid, toList), calls
+            sol.<method>(args), prints "\n__IV_RESULT__:" + formatted output,
+            and compiles with javac.
+          * C++ (main.cpp): Includes <bits/stdc++.h>, ListNode & parsers,
+            instantiates Solution sol, prints "\n__IV_RESULT__:" + formatted output,
+            compiles with g++ -std=c++17 -O2.
+   D. Running Code vs Submitting Code:
+      - RUN (POST /api/coding/run):
+          1. Saves user's code to user_problem_codes.
+          2. Uses customInput (if provided, expected="") OR visible testCasesJson.
+          3. Runs CodeExecutionService.execute(..., includeHiddenFlag=false).
+          4. Does NOT create a row in coding_submissions.
+          5. Returns per-case input, expected, actual, passed, runtimeMs,
+             optional console stdout and stderr.
+      - SUBMIT (POST /api/coding/submit):
+          1. Saves user's code to user_problem_codes.
+          2. Concatenates visible testCasesJson (hidden="false") +
+             hiddenTestCasesJson (hidden="true").
+          3. Runs CodeExecutionService.execute(..., includeHiddenFlag=true).
+          4. For hidden cases, masks values before returning to client:
+               input    -> "[Hidden Test Case]"
+               expected -> "[Hidden]"
+               actual   -> "[Passed]" or "[Mismatch]"
+          5. Saves a CodingSubmission row in coding_submissions with status,
+             runtime, memory, code, totalTestCases, passedTestCases, submittedAt.
+   E. Output Comparison & Verdict Handling:
+      - Extracts stdout after the last occurrence of delimiter "__IV_RESULT__:".
+      - Any stdout BEFORE "__IV_RESULT__:" is preserved separately as "stdout"
+        (console debug output) so user print/console.log statements do NOT
+        break judging.
+      - Comparison: normalizeOutput(actual).equals(normalizeOutput(expected))
+        where normalizeOutput strips ALL whitespace (replaceAll("\\s+", "")).
+      - Possible verdicts:
+          * "Compilation Error": javac/g++ non-zero exit (passed=0, error=stderr).
+          * "Time Limit Exceeded": process exceeds timeoutSeconds (default 5s);
+            proc.destroyForcibly() stops loop immediately; stops remaining cases.
+          * "Runtime Error": process exit code != 0 (passed=0 or prior count);
+            stops remaining cases.
+          * "Wrong Answer": ran cleanly, at least 1 test case normalized output
+            mismatched expected.
+          * "Accepted": all visible + hidden test cases passed.
+          * "Unsupported Problem" / "No Test Cases": missing judgeMetaJson/tests.
+   F. Memory / Beats Metrics (Honest Note — PARTIALLY IMPLEMENTED):
+      - Runtime ("X ms") IS actually measured per test case with System.nanoTime().
+      - Memory reported by CodeExecutionService is a static estimate per language
+        (java: "38.4 MB", python: "16.8 MB", cpp: "8.2 MB", js: "42.1 MB") —
+        real OS RSS memory measurement is NOT IMPLEMENTED.
+      - beatsRuntime ("84.2%") and beatsMemory ("78.6%") in CodingService.submitCode
+        are static placeholder strings for Accepted submissions — real percentile
+        ranking across users is NOT IMPLEMENTED.
+      - Contest leaderboard (CodingService.getContestLeaderboard) uses static
+        sample entries mixed with the current user's handle — live contest
+        scoring is NOT IMPLEMENTED.
+   G. AI Coding Copilot Inside CodingWorkspace.jsx:
+      - Calls POST /api/coding/assistant with action (hint, debug, complexity,
+        optimize, explain_problem, explain_code, approaches, similar, custom),
+        problemId, language, userCode, customPrompt, currentHintLevel.
+      - Handled by AiService.answerCodingAssistant(...) -> Ollama qwen3:1.7b
+        (temperature=0.45, num_predict=512, plain Markdown mode).
+      - Progressive hints track level 1 -> 2 -> 3.
+      - Output rendered cleanly by CopilotMarkdown.jsx (headings, bold, bullets,
+        inline code, dark fenced code blocks with copy button + white text).
+      - Code-line collapsing guard in OllamaClientService preserves closing
+        braces ("}") and short lines (only collapses repeated prose >=12 chars).
+   H. How Coding Scores & Stats Are Calculated:
+      - acceptanceRate = (acceptedSubmissions / totalSubmissions) * 100
+      - topic percentage = round((topicSolved / topicTotal) * 100)
+        Levels: >=80 "Master", >=50 "Proficient", >=25 "Intermediate", else "Beginner"
+      - streaks = consecutive calendar days with >=1 Accepted submission
+      - Interview Report / Company Readiness codingScore:
+          min(100, round((solvedCount * 100.0) / max(1, min(totalProblems, 10))))
+          (Solving 10+ distinct problems yields 100% coding practice score.)
+
+================================================================================
+8. COMPANY READINESS SCORE
+================================================================================
+
+Status: IMPLEMENTED.
+
+File: backend/src/main/java/com/example/demo/service/CompanyPrepService.java
+Endpoints:
+  - GET /api/companies
+  - GET /api/companies/{companyName}/prep
+
+11 Supported Company Blueprints:
+  - Amazon         : Java, DSA, OOP, System Design, STAR Behavioral, SQL
+  - Google         : DSA, Big-O, Arrays, Hashing, Graphs, System Design
+  - Microsoft      : Java, C++, DSA, OOP, SQL, REST APIs
+  - Infosys        : Java, OOP, SQL, DBMS, HTML/CSS, Communication
+  - TCS            : Java, C/C++, OOP, SQL, DBMS, Communication
+  - Accenture      : Java, Python, SQL, REST APIs, Cloud Basics, Communication
+  - Morgan Stanley : Java, Collections, Concurrency, SQL, ACID, DSA
+  - JPMorgan       : Java, Spring Boot, OOP, SQL, REST APIs, Testing
+  - Cisco          : Networking, TCP/IP, OS, DSA, Java, Python
+  - Adobe          : DSA, Strings, OOP, JavaScript, React, System Design
+  - Meta           : DSA, Graphs, React, SQL, System Design, Communication
+  (Unknown company names fall back to: Java, DSA, OOP, SQL, REST APIs.)
+
+How Company Questions & Topics Are Selected:
+  - Each blueprint defines coreTopics, recommendedSkills, and curatedStarters
+    (tagged questionSource="COMMONLY_REPORTED_TOPIC").
+  - Dynamic questions generated by qwen3:1.7b are tagged
+    "AI_GENERATED_COMPANY_STYLE" (or "RESUME_RAG" when a resume is uploaded).
+  - Intervexa explicitly does NOT claim generated questions are leaked actual
+    company interview questions.
+
+Complete Readiness Score Formula (weighted preparation score, NOT hiring odds):
+  readinessPercentage = clamp(0, 100, round_1_decimal(
+      (technicalAvg      * 0.35)
+    + (problemSolvingAvg * 0.25)
+    + (communicationAvg  * 0.15)
+    + (codingScore       * 0.15)
+    + (requiredMatch     * 0.10)
+  ))
+
+  Where:
+    - technicalAvg      : mean correctnessScore across valid session answers
+    - problemSolvingAvg : mean conceptualScore across valid session answers
+    - communicationAvg  : mean clarityScore across valid session answers
+    - codingScore       : min(100, solvedCount * 100.0 / max(1, min(totalProblems, 10)))
+    - requiredMatch     : round((matchedSkills * 100.0) / recommendedSkills.size()),
+                          case-insensitive substring match against
+                          (knowledgeProfile.knownConcepts U strongSkills).
+
+Where Scores Are Stored in MySQL:
+  - interview_sessions.readiness_score
+  - interview_sessions.readiness_evidence_json
+  - interview_reports.company_readiness_score
+  - interview_reports.readiness_explanation
+
+================================================================================
+9. DATABASE ARCHITECTURE
+================================================================================
+
+Database: MySQL 8.0, schema "intervexa" (Hibernate ddl-auto=update).
+SQL scripts also exist in backend/database/schema.sql and
+backend/database/migration_v2_adaptive.sql.
+
+All 25 Actual JPA Tables (verified from @Table annotations):
+  1.  users                   - Account identity, BCrypt passwordHash, branch,
+                                college, emailVerified, createdAt
+  2.  user_profiles           - Extended user profile settings/stats (FK -> users)
+  3.  auth_sessions           - Active/revoked JWT sessions stored as HMAC-SHA256
+                                tokenHash + expiresAt + revoked (FK -> users)
+  4.  email_otps              - 6-digit OTP records for SIGNUP / LOGIN email checks
+  5.  user_notifications      - In-app notifications per user (FK -> users)
+  6.  companies               - Seeded company metadata (name, color/description, location)
+  7.  resumes                 - Uploaded resume metadata, SHA-256 fileHash,
+                                extractedText, parsedJson, status (FK -> users)
+  8.  resume_analyses         - Score, extractedSkills, missingSkills, suggestions
+                                (FK -> resumes)
+  9.  job_descriptions        - Entity exists (legacy/optional job description table)
+  10. interviews              - Legacy interview entity (superseded by interview_sessions)
+  11. interview_transcripts   - Legacy transcript entity
+  12. interview_sessions      - Adaptive interview session state: company, jobRole,
+                                sessionMode (LEARNING/ASSESSMENT), interviewType,
+                                difficulty, currentDifficulty, knowledgeProfileJson,
+                                readinessScore, readinessEvidenceJson, status,
+                                timestamps (FK -> users, optional FK -> resumes)
+  13. interview_questions     - Ordered questions per session: questionNumber,
+                                questionText, topic, questionType, questionSource,
+                                difficulty, expectedConcepts, hintText,
+                                explanationText (FK -> interview_sessions)
+  14. interview_answers       - Candidate spoken/text answers: transcript,
+                                answerMode, answerDurationSeconds
+                                (FK -> interview_questions)
+  15. answer_evaluations      - Per-answer rubric scores (correctness, conceptual,
+                                relevance, clarity, weighted), responseClassification,
+                                feedback, evaluationExplanation, missingConcepts,
+                                detectedGaps, mistakes, aiReply, weightsUsedJson,
+                                decision (FK -> interview_answers)
+  16. interview_reports       - Final 13-item diagnostic report: overall, technical,
+                                coding, problemSolving, communication,
+                                companyReadinessScore, counts, strengths, weaknesses,
+                                recommendations, JSON arrays for gaps/strong/weak/
+                                recommended topics & questionBreakdown
+                                (FK -> interview_sessions)
+  17. coding_problems         - Problem statements, difficulty, acceptance, topicsJson,
+                                companiesJson, constraintsJson, examplesJson,
+                                testCasesJson, hiddenTestCasesJson, editorialJson,
+                                starterCodeJson, judgeMetaJson, isDaily
+  18. coding_submissions      - Every Submit attempt: language, status, runtime,
+                                memory, code, totalTestCases, passedTestCases,
+                                beatsRuntime, beatsMemory, submittedAt
+                                (FK -> users, FK -> coding_problems)
+  19. user_problem_codes      - Auto-saved editor code per (user, problem, language)
+                                (FK -> users, FK -> coding_problems)
+  20. coding_bookmarks        - Bookmarked problems per user (FK -> users, coding_problems)
+  21. coding_contests         - Contest metadata (slug, title, date, window, status)
+  22. contest_registrations   - User registrations for contests (FK -> users, coding_contests)
+  23. learning_tracks         - Seeded learning tracks (e.g., Blind 75)
+  24. track_enrollments       - User track progress (FK -> users, learning_tracks)
+  25. weekly_milestones       - Per-user onboarding checklist (FK -> users)
+
+Key Storage Locations:
+  - Interview answers          : interview_answers
+  - Answer evaluations         : answer_evaluations
+  - Final interview reports    : interview_reports
+  - Coding submissions         : coding_submissions
+  - Company readiness scores   : interview_sessions + interview_reports
+
+================================================================================
+10. AI MODEL DETAILS
+================================================================================
+
+Model & Integration:
+  - Model name     : qwen3:1.7b (configured via app.ai.ollama.model)
+  - API endpoint   : http://localhost:11434/api/chat (Java HttpClient)
+  - Think mode     : think=false (disables <think> chain-of-thought overhead)
+  - Context window : num_ctx=2048 (tuned for 8 GB RAM + Intel integrated graphics)
+  - Keep alive     : keep_alive=10m
+  - External APIs  : NONE (no OpenAI / Anthropic / Gemini / HuggingFace calls)
+
+Generation Parameters (OllamaClientService.java):
+  - Default top_p=0.9, top_k=40, repeat_penalty=1.18, repeat_last_n=128
+  - Default num_predict cap=512 (prevents repetition loops & runaway latency)
+  - Task-specific settings:
+      * Resume analysis         : JSON mode, temp=0.45, num_predict=480
+      * Opening question (AI)   : JSON mode, temp=0.55, num_predict=320
+      * Adaptive interview turn : JSON mode, temp=0.45, num_predict=480
+      * Learning mentor reply   : JSON mode, temp=0.55, num_predict=420
+      * Final report narrative  : JSON mode, temp=0.50, num_predict=380
+      * Dashboard AI assistant  : Plain text, temp=0.60, num_predict=400
+      * Coding Copilot          : Plain Markdown, temp=0.45, num_predict=512
+
+Response Processing (OllamaClientService.java):
+  - Strips <think>...</think> blocks if emitted.
+  - collapseRepeatedLines removes duplicate prose lines (>=12 chars with letters)
+    while preserving code lines such as consecutive closing braces "}".
+  - JSON mode: extracts first balanced {...} object, repairs trailing commas,
+    and trims whitespace from JSON keys (normalizeJsonKeys).
+
+Error Handling & Fallbacks:
+  - chatJson performs AT MOST 1 retry on failure/parse error/repeat-limit using
+    a shorter prompt, repeat_penalty + 0.04 (1.22), temp + 0.15, num_predict<=384.
+  - chat (plain text) performs AT MOST 1 retry on retryable errors (repeat limit,
+    HTTP 500/503, empty output, timeout).
+  - If Ollama is offline or both attempts fail, every task falls back gracefully:
+      * Resume analysis         -> MlMockService.analyzeResumeStatic
+      * Interview turn          -> deterministic fallback score + prerequisite ladder
+      * Interview opener        -> ResumeRagService fallback OR CompanyPrep curated starter
+      * Report narrative        -> deterministic summary using real DB scores
+      * Dashboard / Coding AI   -> MlMockService static guidance
+  - Responses include an explicit "source" field ("ollama:qwen3:1.7b" vs "fallback:*").
+
+================================================================================
+11. COMPLETE END-TO-END WORKFLOW
+================================================================================
+
+1. Registration        : SignUp.jsx -> POST /api/auth/signup -> BCrypt hash ->
+                         MySQL users (emailVerified=false) -> SMTP 6-digit OTP ->
+                         POST /api/auth/verify-signup-otp -> emailVerified=true +
+                         starter onboarding + welcome email + JWT issued.
+2. Login               : SignIn.jsx -> POST /api/auth/signin (or OTP login) ->
+                         BCrypt check -> HS256 JWT + AuthSession row (tokenHash) ->
+                         stored in localStorage ("iv_auth_token").
+3. Resume Upload       : InterviewSetup.jsx + ResumeUpload.jsx -> POST /api/resume
+                         (Launch button disabled while processing; InterviewTypeSelector
+                         hidden once resume selected).
+4. Resume Analysis     : ResumeParserService (PDFBox/POI -> max 12,000 chars) ->
+                         AiService.analyzeResume (Ollama qwen3:1.7b) -> saved in
+                         resumes + resume_analyses -> extractedSkills returned &
+                         auto-filled on setup screen.
+5. Company Selection   : InterviewSetup.jsx calls GET /api/companies/{name}/prep
+                         to display commonly reported focus topics.
+6. Interview Start     : POST /api/interviews/start -> forces "Resume-Based" if
+                         resume attached (suppresses prior session context) ->
+                         buildWarmGreetingOpener (Good morning/afternoon/evening +
+                         first name) -> saves InterviewSession + Q1.
+7. Spoken Answer       : InterviewSession.jsx speaks Q1 via TTS, listens via Web
+                         Speech STT continuously (30s no-voice auto-repeat watchdog;
+                         pinned live voice caption above controls). Candidate clicks
+                         "Done Speaking" -> POST /api/interviews/{id}/chat.
+8. AI Evaluation       : InterviewController saves InterviewAnswer -> pulls last 4
+                         prior turns + top 2 ResumeRagService chunks ->
+                         AdaptiveInterviewService runs deterministic guards
+                         (meta/topic-switch/pushback/unknown/confusion) or calls
+                         Ollama qwen3:1.7b -> computes weightedScore (40/25/20/15 etc.) ->
+                         saves AnswerEvaluation.
+9. Adaptive Next Q     : stripQuestionsFromReply ensures 1 question only ->
+                         isDuplicateQuestion blocks repeats & synonym collisions ->
+                         difficulty steps UP/DOWN -> saves next InterviewQuestion ->
+                         browser speaks AI reply + next question aloud.
+10. Coding Round       : (Independent module) CodingPractice.jsx -> select problem ->
+                         CodingWorkspace.jsx (Monaco Editor) -> Run/Submit ->
+                         CodeExecutionService compiles/runs locally with timeout
+                         -> compares normalized output -> stores CodingSubmission
+                         in MySQL (optional AI Coding Copilot sidebar).
+11. Final Report       : After MAX_TURNS (6) or clicking "End & Report" ->
+                         POST /api/interviews/{id}/complete -> aggregates real DB
+                         averages + live codingStats -> AiService narrative ->
+                         saves InterviewReport (13 items) & JSON download.
+12. Company Readiness  : Inside finalizeSessionReport, CompanyPrepService calculates
+                         weighted readiness (35% Tech, 25% Problem Solving, 15%
+                         Communication, 15% Coding DB, 10% Skill Alignment) and
+                         persists to interview_sessions + interview_reports.
+
+================================================================================
+12. SECURITY AND ERROR HANDLING
+================================================================================
+
+JWT Security:
+  - HS256 signed tokens validated via MessageDigest.isEqual + exp check.
+  - Revocable server-side via HMAC-SHA256 tokenHash lookup in auth_sessions.
+  - Stateless Spring Security (SessionCreationPolicy.STATELESS), CSRF disabled
+    for Bearer-token REST API.
+  - User isolation enforced on owned resources (requireOwnedSession throws HTTP
+    403 if session.user.id != authenticated user.id).
+
+Password Protection:
+  - BCryptPasswordEncoder(12) salted adaptive hashing.
+  - Password hash annotated @JsonIgnore on User entity.
+  - Credentials (DB, SMTP, JWT/AES/pepper secrets) reside in
+    backend/src/main/resources/application.properties (note: should be moved to
+    environment variables before any public deployment or Git commit).
+
+API Validation & Error Handling:
+  - Signup validates name regex, email format, password length.
+  - Resume upload validates non-empty, <= 5 MB, .pdf/.docx extension.
+  - GlobalExceptionHandler converts ResponseStatusException and
+    IllegalArgumentException to structured JSON errors.
+  - Unauthenticated requests return HTTP 401 JSON via custom entry point.
+
+Database Security:
+  - All queries go through Spring Data JPA parameterized queries (SQL injection
+    resistant by default).
+  - CryptoService provides AES-256-GCM encryption helper + SensitiveStringConverter.
+  - File uploads store sanitized filenames prefixed with userId + timestamp.
+
+Code Execution Security (IMPORTANT HONEST NOTE):
+  - Implemented: fresh temp dir deleted in finally block, hard wall-clock timeout
+    (default 5s) with destroyForcibly(), Java -Xmx<memoryMb>m heap cap, 16,000-char
+    stdout/stderr truncation, hidden test case masking in API responses.
+  - NOT IMPLEMENTED: OS/container sandboxing (Docker, seccomp, cgroups, network
+    isolation, non-root execution). User-submitted code currently executes
+    directly as the backend host OS user. Do NOT expose publicly without adding
+    containerized sandboxing (e.g., Docker or Judge0).
+
+================================================================================
+13. IMPLEMENTED VS NOT IMPLEMENTED
+================================================================================
+
+ACTUALLY IMPLEMENTED:
+  [x] User signup, email 6-digit OTP verification, signin, passwordless OTP login
+  [x] Stateless HS256 JWT + MySQL auth_sessions revocation on sign-out
+  [x] BCrypt(12) password hashing & Gmail SMTP email alerts/OTPs
+  [x] PDF (PDFBox 3.0.4) & DOCX (POI 5.3.0) resume upload & text extraction
+  [x] AI resume skill/project extraction via Ollama qwen3:1.7b
+  [x] Lightweight in-app Java keyword RAG (ResumeRagService)
+  [x] Automatic InterviewType hiding & Launch button lock during resume parsing
+  [x] Voice-only live interview room (Web Speech STT/TTS) with large animated Robot
+  [x] Manual "Done Speaking" submission + 30s no-voice auto-repeat watchdog
+  [x] Pinned live spoken caption bar (no scrolling needed)
+  [x] Time-aware natural interview greeting (Good morning/afternoon/evening)
+  [x] Dual modes (LEARNING mentor vs ASSESSMENT strict evaluator)
+  [x] Single-question-per-turn enforcement & synonym duplicate guard
+  [x] Deterministic guards for "I don't know", confusion, pushback, meta-questions,
+      and topic-switch requests
+  [x] Configurable rubric weights (Technical/Coding/System Design/HR)
+  [x] 11 company blueprints + transparent evidence-based readiness calculation
+  [x] Full interview history persistence, replay modal & JSON report download
+  [x] LeetCode-style Coding Practice Arena with Monaco Editor
+  [x] Local multi-language code execution (JS, Python, Java, C++ via ProcessBuilder)
+  [x] Visible + masked hidden test cases, custom input, timeouts, error verdicts
+  [x] Auto-saved per-language code, bookmarks, streaks, topic progress, heatmap
+  [x] AI Coding Copilot with progressive hints & formatted Markdown/code blocks
+
+PARTIALLY IMPLEMENTED / CAVEATS:
+  [~] Forgot Password: requires CURRENT password (no email OTP/link reset yet)
+  [~] C++ local execution: fails on this Windows host due to broken MinGW g++ DLL
+  [~] Coding memory metric: static per-language estimate (not live OS RSS)
+  [~] Coding beatsRuntime / beatsMemory: static placeholder strings on Accepted
+  [~] Contest leaderboard: static sample rows + current user handle
+  [~] app.code-exec.mode property: read from config, always runs local mode
+
+NOT IMPLEMENTED:
+  [ ] Judge0 / Piston / remote code execution API
+  [ ] Docker / container / seccomp sandbox for untrusted user code
+  [ ] External vector database (Chroma, Qdrant, Pinecone, FAISS)
+  [ ] Neural embedding model (e.g., nomic-embed-text) for semantic RAG
+  [ ] Separate Python FastAPI AI microservice
+  [ ] Cloud LLM integrations (OpenAI, Claude, Gemini)
+  [ ] OCR for scanned image-only PDFs
+  [ ] Real email-link / OTP password reset flow
+  [ ] Live multi-user contest scoring engine
+
+================================================================================
+14. IMPORTANT FILE AND CLASS REFERENCE
+================================================================================
+
+Feature                  | File Name                                              | Class / Component         | Main Responsibility
+-------------------------+--------------------------------------------------------+---------------------------+---------------------------------------------------------
+App Entry (Backend)      | backend/src/main/java/com/example/demo/IntervexaApplication.java | IntervexaApplication | Spring Boot main bootstrap
+Security Filter Chain    | .../security/SecurityConfig.java                       | SecurityConfig            | Stateless CORS/JWT route rules
+JWT Issuance/Validation  | .../security/JwtService.java                           | JwtService                | Custom HS256 JWT create & verify
+JWT Request Filter       | .../security/JwtAuthFilter.java                        | JwtAuthFilter             | Verifies Bearer JWT + auth_sessions revocation
+Crypto & Hashing         | .../security/CryptoService.java                        | CryptoService             | BCrypt(12), HMAC-SHA256, SHA-256, AES-256-GCM
+Auth Endpoints           | .../controller/AuthController.java                     | AuthController            | Signup, OTP, signin, logout, forgot-password, me
+SMTP Email               | .../service/EmailService.java                          | EmailService              | Gmail SMTP OTP, welcome & login alert emails
+Exception Handling       | .../controller/GlobalExceptionHandler.java             | GlobalExceptionHandler    | Consistent JSON error responses
+Ollama Client            | .../service/OllamaClientService.java                   | OllamaClientService       | HTTP /api/chat client, 1 retry, JSON repair, brace fix
+AI Orchestrator          | .../service/AiService.java                             | AiService                 | Resume analysis, report narrative, Coding/Dashboard AI
+Adaptive Interview       | .../service/AdaptiveInterviewService.java              | AdaptiveInterviewService  | Greeting, guards, rubrics, single-Q enforcement, RAG use
+Company Prep & Readiness | .../service/CompanyPrepService.java                    | CompanyPrepService        | 11 company blueprints + readiness percentage formula
+Resume Text Parser       | .../service/ResumeParserService.java                   | ResumeParserService       | PDFBox 3.0.4 & POI 5.3.0 validation + extraction
+Lightweight Resume RAG   | .../service/ResumeRagService.java                      | ResumeRagService          | Overlapping chunks + TF/IDF keyword retrieval
+Interview API            | .../controller/InterviewController.java                | InterviewController       | Resume upload, start, chat, complete, report, history
+Coding API               | .../controller/CodingController.java                   | CodingController          | Problems, run, submit, stats, copilot, contests
+Coding Business Logic    | .../service/CodingService.java                         | CodingService             | Filtering, bookmarks, save, stats, streaks, heatmap
+Code Execution Engine    | .../service/CodeExecutionService.java                  | CodeExecutionService      | Local JS/Python/Java/C++ harnesses + timeout + judging
+Static Fallbacks         | .../service/MlMockService.java                         | MlMockService             | Offline fallback responses & Copilot action list
+DB Seeding               | .../service/DataSeeder.java                            | DataSeeder                | Seeds companies, problems, judgeMeta, demo users
+REST Client (Frontend)   | src/data/api.js                                        | api                       | Fetch wrapper with Bearer JWT & 401 token cleanup
+Resume Upload Widget     | src/components/ResumeUpload.jsx                        | ResumeUpload              | PDF/DOCX drag-drop, processing spinner, validation
+Interview Setup Page     | src/pages/InterviewSetup.jsx                           | InterviewSetup            | Resume lock, hides type selector, mode/company setup
+Live Voice Interview     | src/pages/InterviewSession.jsx                         | InterviewSession          | Web Speech STT/TTS, Robot, 30s watchdog, pinned caption
+AI Robot Sticker         | src/assets/illustrations/Robot.jsx                     | Robot                     | Inline SVG animated interviewer robot
+Interview History Page   | src/pages/InterviewHistory.jsx                         | InterviewHistory          | Past sessions, replay modal, JSON report download
+Coding Practice List     | src/pages/CodingPractice.jsx                           | CodingPractice            | Problem catalog, filters, daily challenge, heatmap
+Coding IDE Workspace     | src/pages/CodingWorkspace.jsx                          | CodingWorkspace           | Monaco Editor, Run/Submit, tests, AI Copilot drawer
+Copilot Markdown UI      | src/components/CopilotMarkdown.jsx                     | CopilotMarkdown           | Formatted Markdown + dark code blocks with white text
+================================================================================
+END OF DOCUMENTATION
+================================================================================

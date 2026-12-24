@@ -79,29 +79,37 @@ public class DataSeeder implements CommandLineRunner {
     public void run(String... args) throws Exception {
         seedCompanies();
         seedProblems();
+        backfillProblemJudgeMeta();
         seedContests();
         seedTracks();
         seedDemoUser();
+        seedAniketUser();
     }
 
     private void seedCompanies() {
-        if (companyRepository.count() > 0) return;
-
-        List<Company> companies = List.of(
+        List<Company> desired = List.of(
                 Company.builder().name("Google").website("https://careers.google.com").location("Mountain View, CA").description("#4285F4").build(),
                 Company.builder().name("Microsoft").website("https://careers.microsoft.com").location("Redmond, WA").description("#00A4EF").build(),
                 Company.builder().name("Amazon").website("https://amazon.jobs").location("Seattle, WA").description("#FF9900").build(),
                 Company.builder().name("Meta").website("https://metacareers.com").location("Menlo Park, CA").description("#0866FF").build(),
                 Company.builder().name("Infosys").website("https://infosys.com/careers").location("Bengaluru, IN").description("#007CC3").build(),
-                Company.builder().name("TCS").website("https://tcs.com/careers").location("Mumbai, IN").description("#EE3124").build()
+                Company.builder().name("TCS").website("https://tcs.com/careers").location("Mumbai, IN").description("#EE3124").build(),
+                Company.builder().name("Accenture").website("https://accenture.com/careers").location("Dublin, IE").description("#A100FF").build(),
+                Company.builder().name("Morgan Stanley").website("https://morganstanley.com/careers").location("New York, NY").description("#002B49").build(),
+                Company.builder().name("JPMorgan").website("https://careers.jpmorgan.com").location("New York, NY").description("#0F4C81").build(),
+                Company.builder().name("Cisco").website("https://jobs.cisco.com").location("San Jose, CA").description("#049FD9").build(),
+                Company.builder().name("Adobe").website("https://careers.adobe.com").location("San Jose, CA").description("#FF0000").build()
         );
-        List<Company> saved = companyRepository.saveAll(companies);
-        for (Company c : saved) {
+        Set<String> existingNames = new HashSet<>();
+        companyRepository.findAll().forEach(c -> existingNames.add(c.getName().toLowerCase(Locale.ROOT)));
+        for (Company c : desired) {
+            if (existingNames.contains(c.getName().toLowerCase(Locale.ROOT))) continue;
+            Company saved = companyRepository.save(c);
             jobDescriptionRepository.save(JobDescription.builder()
-                    .company(c)
-                    .title("Software Development Engineer II")
-                    .description("Design, build, and scale distributed backend services and algorithms.")
-                    .requiredSkills("Java, Spring Boot, DSA, System Design, SQL")
+                    .company(saved)
+                    .title("Software Development Engineer")
+                    .description("Design, build, test, and scale reliable software systems and algorithms.")
+                    .requiredSkills("Java, DSA, OOP, SQL, System Design, Communication")
                     .experienceYears(2)
                     .build());
         }
@@ -502,6 +510,7 @@ public class DataSeeder implements CommandLineRunner {
         demo.setPasswordHash(cryptoService.hashPassword("Demo@1234"));
         demo.setBranch("Computer Science");
         demo.setCollege("COEP Technological University");
+        demo.setEmailVerified(true);
         demo = userRepository.save(demo);
 
         userProfileRepository.save(UserProfile.builder()
@@ -593,6 +602,49 @@ public class DataSeeder implements CommandLineRunner {
         ));
     }
 
+    private void seedAniketUser() {
+        String email = "anikebhujad06@gmail.com";
+        if (userRepository.existsByEmail(email)) return;
+
+        User user = new User();
+        user.setName("Aniket Bhujad");
+        user.setEmail(email);
+        user.setPasswordHash(cryptoService.hashPassword("Test@123"));
+        user.setBranch("Computer Science");
+        user.setCollege("MIT Academy of Engineering");
+        user.setEmailVerified(true);
+        user = userRepository.save(user);
+
+        userProfileRepository.save(UserProfile.builder()
+                .user(user)
+                .username("anikebhujad06")
+                .education("B.Tech Computer Science")
+                .branch("Computer Science")
+                .headline("Software Engineering Candidate")
+                .bio("Preparing for technical, system design, and behavioral interviews on Intervexa AI.")
+                .location("Pune, Maharashtra, India")
+                .memberSince("December 2026")
+                .skills("Java, Spring Boot, React.js, MySQL, Data Structures & Algorithms")
+                .build());
+
+        final User savedUser = user;
+        learningTrackRepository.findBySlug("blind75").ifPresent(t ->
+                trackEnrollmentRepository.save(TrackEnrollment.builder().user(savedUser).track(t).progress(0).build()));
+
+        weeklyMilestoneRepository.saveAll(List.of(
+                WeeklyMilestone.builder().user(user).dayLabel("Mon").taskTitle("Solve Two Sum & Hashing Patterns").category("DSA").completed(false).sortOrder(1).build(),
+                WeeklyMilestone.builder().user(user).dayLabel("Tue").taskTitle("Review Sliding Window Cheatsheet").category("Review").completed(false).sortOrder(2).build(),
+                WeeklyMilestone.builder().user(user).dayLabel("Wed").taskTitle("Take a Live AI Technical Mock").category("AI Mock").completed(false).sortOrder(3).build()
+        ));
+
+        notificationRepository.save(UserNotification.builder()
+                .user(user)
+                .message("Welcome to Intervexa AI! Your account is verified and ready for live mock interviews.")
+                .timeLabel("Just now")
+                .isRead(false)
+                .build());
+    }
+
     private void seedSession(User user, String topic, DifficultyLevel diff, InterviewMode mode,
                              int mins, double score, String str, String weak, String rec, LocalDateTime at) {
         InterviewSession s = new InterviewSession();
@@ -658,6 +710,88 @@ public class DataSeeder implements CommandLineRunner {
             return objectMapper.writeValueAsString(obj);
         } catch (Exception e) {
             return "[]";
+        }
+    }
+
+    private void backfillProblemJudgeMeta() {
+        Map<Long, Map<String, Object>> metas = Map.ofEntries(
+                Map.entry(1L, Map.of("method", "twoSum", "params", List.of("int[]", "int"), "returnType", "int[]")),
+                Map.entry(2L, Map.of("method", "isAnagram", "params", List.of("String", "String"), "returnType", "boolean")),
+                Map.entry(3L, Map.of("method", "lengthOfLongestSubstring", "params", List.of("String"), "returnType", "int")),
+                Map.entry(4L, Map.of("method", "isValid", "params", List.of("String"), "returnType", "boolean")),
+                Map.entry(5L, Map.of("method", "maxSubArray", "params", List.of("int[]"), "returnType", "int")),
+                Map.entry(6L, Map.of("method", "reverseList", "params", List.of("ListNode"), "returnType", "ListNode")),
+                Map.entry(7L, Map.of("method", "search", "params", List.of("int[]", "int"), "returnType", "int")),
+                Map.entry(8L, Map.of("method", "maxProfit", "params", List.of("int[]"), "returnType", "int")),
+                Map.entry(9L, Map.of("method", "coinChange", "params", List.of("int[]", "int"), "returnType", "int")),
+                Map.entry(10L, Map.of("method", "numIslands", "params", List.of("char[][]"), "returnType", "int")),
+                Map.entry(11L, Map.of("method", "trap", "params", List.of("int[]"), "returnType", "int")),
+                Map.entry(12L, Map.of("method", "climbStairs", "params", List.of("int"), "returnType", "int"))
+        );
+
+        Map<Long, List<Map<String, String>>> hiddenCases = Map.ofEntries(
+                Map.entry(1L, List.of(
+                        Map.of("input", "[3, 3]\n6", "expected", "[0, 1]"),
+                        Map.of("input", "[-1, -2, -3, -4, -5]\n-8", "expected", "[2, 4]")
+                )),
+                Map.entry(2L, List.of(
+                        Map.of("input", "\"aacc\"\n\"ccac\"", "expected", "false"),
+                        Map.of("input", "\"listen\"\n\"silent\"", "expected", "true")
+                )),
+                Map.entry(3L, List.of(
+                        Map.of("input", "\"\"\n", "expected", "0"),
+                        Map.of("input", "\"dvdf\"", "expected", "3")
+                )),
+                Map.entry(4L, List.of(
+                        Map.of("input", "\"{[]}\"", "expected", "true"),
+                        Map.of("input", "\"([)]\"", "expected", "false")
+                )),
+                Map.entry(5L, List.of(
+                        Map.of("input", "[1]", "expected", "1"),
+                        Map.of("input", "[-3, -2, -5]", "expected", "-2")
+                )),
+                Map.entry(6L, List.of(
+                        Map.of("input", "[]", "expected", "[]"),
+                        Map.of("input", "[42]", "expected", "[42]")
+                )),
+                Map.entry(7L, List.of(
+                        Map.of("input", "[1]\n0", "expected", "-1"),
+                        Map.of("input", "[6, 7, 1, 2, 3, 4, 5]\n6", "expected", "0")
+                )),
+                Map.entry(8L, List.of(
+                        Map.of("input", "[2, 4, 1]", "expected", "2"),
+                        Map.of("input", "[1, 2, 3, 4, 5]", "expected", "4")
+                )),
+                Map.entry(9L, List.of(
+                        Map.of("input", "[1]\n0", "expected", "0"),
+                        Map.of("input", "[1, 3, 4]\n6", "expected", "2")
+                )),
+                Map.entry(10L, List.of(
+                        Map.of("input", "[[\"1\",\"1\",\"0\",\"0\",\"0\"],[\"1\",\"1\",\"0\",\"0\",\"0\"],[\"0\",\"0\",\"1\",\"0\",\"0\"],[\"0\",\"0\",\"0\",\"1\",\"1\"]]", "expected", "3")
+                )),
+                Map.entry(11L, List.of(
+                        Map.of("input", "[2, 0, 2]", "expected", "2"),
+                        Map.of("input", "[1, 2, 3]", "expected", "0")
+                )),
+                Map.entry(12L, List.of(
+                        Map.of("input", "1", "expected", "1"),
+                        Map.of("input", "10", "expected", "89")
+                ))
+        );
+
+        for (CodingProblem p : codingProblemRepository.findAll()) {
+            boolean dirty = false;
+            if ((p.getJudgeMetaJson() == null || p.getJudgeMetaJson().isBlank()) && metas.containsKey(p.getId())) {
+                p.setJudgeMetaJson(toJson(metas.get(p.getId())));
+                dirty = true;
+            }
+            if ((p.getHiddenTestCasesJson() == null || p.getHiddenTestCasesJson().isBlank()) && hiddenCases.containsKey(p.getId())) {
+                p.setHiddenTestCasesJson(toJson(hiddenCases.get(p.getId())));
+                dirty = true;
+            }
+            if (dirty) {
+                codingProblemRepository.save(p);
+            }
         }
     }
 }

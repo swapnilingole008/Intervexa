@@ -44,4 +44,34 @@ public class ProfileController {
         User user = authUserHelper.requireCurrentUser();
         return codingService.getContributionHeatmap(user, year);
     }
+
+    @PostMapping("/verify-password")
+    public Map<String, Object> verifyPassword(@RequestBody Map<String, String> body) {
+        User user = authUserHelper.requireCurrentUser();
+        String currentPassword = body.getOrDefault("currentPassword", "");
+        boolean ok = profileService.verifyCurrentPassword(user, currentPassword);
+        if (!ok) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.UNAUTHORIZED,
+                    "Current password is incorrect. Please try again."
+            );
+        }
+        return Map.of("verified", true);
+    }
+
+    @PostMapping("/change-password")
+    public Map<String, Object> changePassword(@RequestBody Map<String, String> body) {
+        User user = authUserHelper.requireCurrentUser();
+        String currentPassword = body.getOrDefault("currentPassword", "");
+        String newPassword = body.getOrDefault("newPassword", "");
+        String confirmPassword = body.getOrDefault("confirmPassword", "");
+        if (!newPassword.equals(confirmPassword)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "New password and confirm password do not match."
+            );
+        }
+        profileService.changePassword(user, currentPassword, newPassword);
+        return Map.of("updated", true, "message", "Password updated successfully!");
+    }
 }

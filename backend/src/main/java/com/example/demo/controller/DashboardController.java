@@ -20,6 +20,7 @@ public class DashboardController {
     private final InterviewReportRepository interviewReportRepository;
     private final UserNotificationRepository notificationRepository;
     private final MlMockService mlMockService;
+    private final AiService aiService;
 
     public DashboardController(
             AuthUserHelper authUserHelper,
@@ -27,7 +28,8 @@ public class DashboardController {
             InterviewSessionRepository interviewSessionRepository,
             InterviewReportRepository interviewReportRepository,
             UserNotificationRepository notificationRepository,
-            MlMockService mlMockService
+            MlMockService mlMockService,
+            AiService aiService
     ) {
         this.authUserHelper = authUserHelper;
         this.codingService = codingService;
@@ -35,6 +37,7 @@ public class DashboardController {
         this.interviewReportRepository = interviewReportRepository;
         this.notificationRepository = notificationRepository;
         this.mlMockService = mlMockService;
+        this.aiService = aiService;
     }
 
     @GetMapping("/dashboard")
@@ -140,6 +143,6 @@ public class DashboardController {
     @PostMapping("/assistant")
     public Map<String, Object> askAssistant(@RequestBody Map<String, String> body) {
         User user = authUserHelper.requireCurrentUser();
-        return mlMockService.answerDashboardAssistant(body.get("message"), user.getName());
+        return aiService.answerDashboardAssistant(body.get("message"), user.getName());
     }
 }

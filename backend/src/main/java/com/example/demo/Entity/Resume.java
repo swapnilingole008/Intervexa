@@ -38,6 +38,12 @@ public class Resume {
     @Column(length = 64)
     private String fileHash;
 
+    @Column(columnDefinition = "LONGTEXT")
+    private String extractedText;
+
+    @Column(columnDefinition = "LONGTEXT")
+    private String parsedJson;
+
     @Enumerated(EnumType.STRING)
     private ResumeStatus status;
 

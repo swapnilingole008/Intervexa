@@ -26,7 +26,24 @@ public class InterviewReport {
 
     private Double overallScore;
 
+    private Double technicalScore;
+
+    private Double codingScore;
+
+    private Double problemSolvingScore;
+
+    private Double communicationScore;
+
+    private Double companyReadinessScore;
+
+    @Column(columnDefinition = "TEXT")
+    private String readinessExplanation;
+
     private Integer questionsAttempted;
+
+    private Integer correctCount;
+
+    private Integer incorrectOrUnansweredCount;
 
     @Column(columnDefinition = "TEXT")
     private String strengths;
@@ -38,6 +55,18 @@ public class InterviewReport {
     private String recommendations;
 
     @Column(columnDefinition = "TEXT")
+    private String knowledgeGapsJson;
+
+    @Column(columnDefinition = "TEXT")
+    private String strongSkillsJson;
+
+    @Column(columnDefinition = "TEXT")
+    private String weakSkillsJson;
+
+    @Column(columnDefinition = "TEXT")
+    private String recommendedTopicsJson;
+
+    @Column(columnDefinition = "LONGTEXT")
     private String reportJson;
 
     private LocalDateTime generatedAt;

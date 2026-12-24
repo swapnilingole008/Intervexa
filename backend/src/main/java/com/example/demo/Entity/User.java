@@ -39,6 +39,9 @@ public class User {
     private String college;
 
     @Column(nullable = false)
+    private boolean emailVerified = true;
+
+    @Column(nullable = false)
     private LocalDateTime createdAt;
 
     @PrePersist

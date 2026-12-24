@@ -14,6 +14,7 @@ import com.example.demo.repository.*;
 import com.example.demo.security.CryptoService;
 import com.example.demo.security.JwtService;
 import com.example.demo.service.AuthUserHelper;
+import com.example.demo.service.EmailService;
 import com.example.demo.service.ProfileService;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,35 +24,41 @@ import jakarta.servlet.http.HttpServletRequest;
 public class AuthController {
 
     private final UserRepository userRepository;
+    private final UserProfileRepository userProfileRepository;
     private final AuthSessionRepository authSessionRepository;
     private final WeeklyMilestoneRepository weeklyMilestoneRepository;
     private final UserNotificationRepository notificationRepository;
     private final LearningTrackRepository learningTrackRepository;
     private final TrackEnrollmentRepository trackEnrollmentRepository;
     private final ProfileService profileService;
+    private final EmailService emailService;
     private final CryptoService cryptoService;
     private final JwtService jwtService;
     private final AuthUserHelper authUserHelper;
 
     public AuthController(
             UserRepository userRepository,
+            UserProfileRepository userProfileRepository,
             AuthSessionRepository authSessionRepository,
             WeeklyMilestoneRepository weeklyMilestoneRepository,
             UserNotificationRepository notificationRepository,
             LearningTrackRepository learningTrackRepository,
             TrackEnrollmentRepository trackEnrollmentRepository,
             ProfileService profileService,
+            EmailService emailService,
             CryptoService cryptoService,
             JwtService jwtService,
             AuthUserHelper authUserHelper
     ) {
         this.userRepository = userRepository;
+        this.userProfileRepository = userProfileRepository;
         this.authSessionRepository = authSessionRepository;
         this.weeklyMilestoneRepository = weeklyMilestoneRepository;
         this.notificationRepository = notificationRepository;
         this.learningTrackRepository = learningTrackRepository;
         this.trackEnrollmentRepository = trackEnrollmentRepository;
         this.profileService = profileService;
+        this.emailService = emailService;
         this.cryptoService = cryptoService;
         this.jwtService = jwtService;
         this.authUserHelper = authUserHelper;
@@ -66,8 +73,18 @@ public class AuthController {
         String branch = body.getOrDefault("branch", "Computer Science").trim();
         String college = body.getOrDefault("college", "").trim();
 
-        if (name.length() < 2) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Full name must be at least 2 characters");
+        if (!name.matches("^[a-zA-Z ]+$")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Full name should contain only letters and spaces"
+            );
+        }
+
+        if (name.trim().length() < 2) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Full name must be at least 2 characters"
+            );
         }
         if (email.isEmpty() || !email.contains("@")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Valid email address is required");
@@ -75,26 +92,76 @@ public class AuthController {
         if (password.length() < 6) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least 6 characters");
         }
-        if (userRepository.existsByEmail(email)) {
+
+        Optional<User> existingOpt = userRepository.findByEmail(email);
+        if (existingOpt.isPresent() && existingOpt.get().isEmailVerified()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this email already exists");
         }
 
-        User user = new User();
+        User user = existingOpt.orElseGet(User::new);
         user.setName(name);
         user.setEmail(email);
         user.setPasswordHash(cryptoService.hashPassword(password));
         user.setBranch(branch.isEmpty() ? "Computer Science" : branch);
         user.setCollege(college.isEmpty() ? "Engineering University" : college);
+        user.setEmailVerified(false);
         user = userRepository.save(user);
 
-        // Initialize user profile, starter milestones, enrollment & welcome notification
-        profileService.createDefaultProfile(user);
-        seedStarterOnboardingForUser(user);
+        emailService.generateAndSendOtp(email, name, "SIGNUP");
 
-        String token = issueSessionToken(user);
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+                "verificationRequired", true,
+                "email", email,
+                "message", "A 6-digit verification code has been sent to " + email + "."
+        ));
+    }
+
+    @PostMapping("/verify-signup-otp")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> verifySignupOtp(@RequestBody Map<String, String> body) {
+        String email = body.getOrDefault("email", "").trim().toLowerCase();
+        String otp = body.getOrDefault("otp", "").trim();
+
+        if (email.isEmpty() || otp.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email and verification code are required.");
+        }
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found for this email."));
+
+        emailService.verifyOtp(email, "SIGNUP", otp);
+
+        user.setEmailVerified(true);
+        user = userRepository.save(user);
+
+        if (userProfileRepository.findByUser_Id(user.getId()).isEmpty()) {
+            profileService.createDefaultProfile(user);
+            seedStarterOnboardingForUser(user);
+        }
+
+        emailService.sendWelcomeEmailAsync(email, user.getName());
+        String token = issueSessionToken(user);
+        return ResponseEntity.ok(Map.of(
                 "token", token,
                 "user", toUserDto(user)
+        ));
+    }
+
+    @PostMapping("/resend-otp")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> resendOtp(@RequestBody Map<String, String> body) {
+        String email = body.getOrDefault("email", "").trim().toLowerCase();
+        String purpose = body.getOrDefault("purpose", "SIGNUP").trim().toUpperCase();
+        if (!"SIGNUP".equals(purpose) && !"LOGIN".equals(purpose)) {
+            purpose = "SIGNUP";
+        }
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No account found with that email address."));
+
+        emailService.generateAndSendOtp(email, user.getName(), purpose);
+        return ResponseEntity.ok(Map.of(
+                "sent", true,
+                "message", "A new 6-digit verification code has been sent to " + email + "."
         ));
     }
 
@@ -121,7 +188,71 @@ public class AuthController {
             );
         }
 
+        if (!user.isEmailVerified()) {
+            emailService.generateAndSendOtp(email, user.getName(), "SIGNUP");
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "status", 403,
+                    "code", "EMAIL_NOT_VERIFIED",
+                    "email", email,
+                    "message", "Your email is not verified yet. We sent a 6-digit verification code to " + email + "."
+            ));
+        }
+
         String token = issueSessionToken(user);
+        emailService.sendLoginAlertAsync(email, user.getName());
+        return ResponseEntity.ok(Map.of(
+                "token", token,
+                "user", toUserDto(user)
+        ));
+    }
+
+    @PostMapping("/login-otp/send")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> sendLoginOtp(@RequestBody Map<String, String> body) {
+        String email = body.getOrDefault("email", "").trim().toLowerCase();
+        if (email.isEmpty() || !email.contains("@")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter a valid email address.");
+        }
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "No account found with this email address. Please Sign Up first."
+                ));
+
+        emailService.generateAndSendOtp(email, user.getName(), "LOGIN");
+        return ResponseEntity.ok(Map.of(
+                "sent", true,
+                "email", email,
+                "message", "A 6-digit sign-in OTP has been sent to " + email + "."
+        ));
+    }
+
+    @PostMapping("/login-otp/verify")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> verifyLoginOtp(@RequestBody Map<String, String> body) {
+        String email = body.getOrDefault("email", "").trim().toLowerCase();
+        String otp = body.getOrDefault("otp", "").trim();
+
+        if (email.isEmpty() || otp.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email and OTP code are required.");
+        }
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found for this email."));
+
+        emailService.verifyOtp(email, "LOGIN", otp);
+
+        if (!user.isEmailVerified()) {
+            user.setEmailVerified(true);
+            user = userRepository.save(user);
+            if (userProfileRepository.findByUser_Id(user.getId()).isEmpty()) {
+                profileService.createDefaultProfile(user);
+                seedStarterOnboardingForUser(user);
+            }
+        }
+
+        String token = issueSessionToken(user);
+        emailService.sendLoginAlertAsync(email, user.getName());
         return ResponseEntity.ok(Map.of(
                 "token", token,
                 "user", toUserDto(user)
@@ -240,7 +371,10 @@ public class AuthController {
         map.put("email", user.getEmail());
         map.put("branch", user.getBranch());
         map.put("college", user.getCollege());
+        map.put("emailVerified", user.isEmailVerified());
         map.put("role", "Candidate");
+        userProfileRepository.findByUser_Id(user.getId())
+                .ifPresent(up -> map.put("avatarUrl", up.getAvatarUrl() != null ? up.getAvatarUrl() : ""));
         return map;
     }
 }

@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import {
   User,
@@ -39,9 +40,38 @@ export default function Profile() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const [copiedToast, setCopiedToast] = useState(false)
   const [hoveredDay, setHoveredDay] = useState(null)
-  const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 })
+  const [anchorRect, setAnchorRect] = useState(null)
+  const [tooltipCoords, setTooltipCoords] = useState({ left: 0, top: 0, arrowLeft: 100 })
+  const tooltipRef = useRef(null)
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState(null)
+
+  useEffect(() => {
+    if (!hoveredDay) return
+    const clearHover = () => {
+      setHoveredDay(null)
+      setAnchorRect(null)
+    }
+    window.addEventListener('scroll', clearHover, true)
+    window.addEventListener('resize', clearHover)
+    return () => {
+      window.removeEventListener('scroll', clearHover, true)
+      window.removeEventListener('resize', clearHover)
+    }
+  }, [hoveredDay])
+
+  useLayoutEffect(() => {
+    if (!hoveredDay || !anchorRect || !tooltipRef.current) return
+    const tipRect = tooltipRef.current.getBoundingClientRect()
+    const pad = 12
+    const anchorCenterX = anchorRect.left + anchorRect.width / 2
+    const idealLeft = anchorCenterX - tipRect.width / 2
+    const safeLeft = Math.max(pad, Math.min(window.innerWidth - tipRect.width - pad, idealLeft))
+    const idealTop = anchorRect.bottom + 8
+    const safeTop = Math.min(idealTop, Math.max(pad, window.innerHeight - tipRect.height - pad))
+    const arrowLeft = Math.max(14, Math.min(tipRect.width - 14, anchorCenterX - safeLeft))
+    setTooltipCoords({ left: safeLeft, top: safeTop, arrowLeft })
+  }, [hoveredDay, anchorRect])
 
   useEffect(() => {
     setLoading(true)
@@ -101,7 +131,27 @@ export default function Profile() {
     linkedin: '',
     github: '',
     portfolio: '',
+    avatarUrl: '',
   })
+  const [photoError, setPhotoError] = useState('')
+
+  const handlePhotoSelect = (file) => {
+    setPhotoError('')
+    if (!file) return
+    if (!/^image\/(png|jpeg|webp|jpg)$/.test(file.type)) {
+      setPhotoError('Please choose a PNG, JPG, or WebP image.')
+      return
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setPhotoError('Image must be under 2 MB.')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      setEditForm((prev) => ({ ...prev, avatarUrl: String(reader.result || '') }))
+    }
+    reader.readAsDataURL(file)
+  }
 
   const handleEditSubmit = async (e) => {
     e.preventDefault()
@@ -283,6 +333,7 @@ export default function Profile() {
             <div className="flex items-center gap-2.5 w-full sm:w-auto">
               <button
                 onClick={() => {
+                  setPhotoError('')
                   setEditForm({
                     name: profile.name,
                     headline: profile.headline,
@@ -292,20 +343,15 @@ export default function Profile() {
                     linkedin: profile.linkedin,
                     github: profile.github,
                     portfolio: profile.portfolio,
+                    avatarUrl: profile.avatarUrl || '',
                   })
                   setIsEditModalOpen(true)
                 }}
-                className="btn-ghost flex-1 sm:flex-none flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold"
+                className="btn-grad keep-white flex-1 sm:flex-none flex items-center justify-center gap-2 rounded-xl px-5 py-2 text-xs font-bold text-white shadow-md"
+                style={{ color: '#ffffff' }}
               >
                 <Edit3 size={14} />
                 <span>Edit Profile</span>
-              </button>
-              <button
-                onClick={handleShare}
-                className="btn-grad flex-1 sm:flex-none flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-md"
-              >
-                <Share2 size={14} />
-                <span>Share Profile</span>
               </button>
             </div>
 
@@ -527,9 +573,9 @@ export default function Profile() {
             </p>
           </div>
 
-          {/* Year Switcher */}
+          {/* Year Switcher (2026 only) */}
           <div className="flex items-center gap-2">
-            {[2026, 2025].map((yr) => (
+            {[2026].map((yr) => (
               <button
                 key={yr}
                 onClick={() => setSelectedYear(yr)}
@@ -579,10 +625,32 @@ export default function Profile() {
                             key={dIdx}
                             onMouseEnter={(e) => {
                               const rect = e.currentTarget.getBoundingClientRect()
-                              setTooltipPos({ x: rect.left, y: rect.top })
+                              const estWidth = 210
+                              const pad = 12
+                              const centerX = rect.left + rect.width / 2
+                              const safeLeft = Math.max(
+                                pad,
+                                Math.min(window.innerWidth - estWidth - pad, centerX - estWidth / 2)
+                              )
+                              setAnchorRect({
+                                left: rect.left,
+                                top: rect.top,
+                                right: rect.right,
+                                bottom: rect.bottom,
+                                width: rect.width,
+                                height: rect.height,
+                              })
+                              setTooltipCoords({
+                                left: safeLeft,
+                                top: rect.bottom + 8,
+                                arrowLeft: Math.max(14, Math.min(estWidth - 14, centerX - safeLeft)),
+                              })
                               setHoveredDay(day)
                             }}
-                            onMouseLeave={() => setHoveredDay(null)}
+                            onMouseLeave={() => {
+                              setHoveredDay(null)
+                              setAnchorRect(null)
+                            }}
                             className={`h-[11px] w-[11px] rounded-[2px] cursor-pointer transition-transform hover:scale-125 ${bgClass}`}
                           />
                         )
@@ -615,23 +683,65 @@ export default function Profile() {
           </div>
         </div>
 
-        {/* Floating Tooltip */}
-        {hoveredDay && (
-          <div
-            className="fixed z-50 pointer-events-none -translate-x-1/2 -translate-y-full transform rounded-xl bg-slate-900/95 border border-purple-500/30 p-2.5 text-xs text-white shadow-2xl backdrop-blur-md mb-2"
-            style={{
-              left: `${tooltipPos.x}px`,
-              top: `${tooltipPos.y - 8}px`,
-            }}
-          >
-            <p className="font-bold text-purple-300">{hoveredDay.formattedDate}</p>
-            <div className="mt-1 space-y-0.5 text-[11px] text-slate-300 font-medium">
-              <p>• {hoveredDay.problemsSolved} problems solved</p>
-              <p>• {hoveredDay.totalSubmissions} submissions</p>
-              <p>• {hoveredDay.count} accepted submissions</p>
-            </div>
-          </div>
-        )}
+        {/* Floating Tooltip rendered in portal below hovered square */}
+        {hoveredDay &&
+          createPortal(
+            <div
+              ref={tooltipRef}
+              className="fixed z-[9999] pointer-events-none min-w-[205px] max-w-[250px] rounded-xl border p-3 text-xs shadow-2xl"
+              style={{
+                left: `${tooltipCoords.left}px`,
+                top: `${tooltipCoords.top}px`,
+                backgroundColor: 'var(--side)',
+                borderColor: 'rgba(139, 92, 246, 0.45)',
+                color: 'var(--text-main)',
+                boxShadow: '0 14px 34px rgba(2, 6, 23, 0.32)',
+              }}
+            >
+              {/* Pointer triangle pointing up toward the hovered square */}
+              <div
+                className="absolute -top-1.5 h-3 w-3 -translate-x-1/2 rotate-45 border-l border-t"
+                style={{
+                  left: `${tooltipCoords.arrowLeft}px`,
+                  backgroundColor: 'var(--side)',
+                  borderColor: 'rgba(139, 92, 246, 0.45)',
+                }}
+              />
+              <p className="relative font-bold text-xs" style={{ color: 'var(--tile-text)' }}>
+                {hoveredDay.formattedDate}
+              </p>
+              <div className="relative mt-2 space-y-1 text-[11px] font-medium">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="flex items-center gap-1.5" style={{ color: 'var(--text-sub)' }}>
+                    <span className="h-1.5 w-1.5 rounded-full bg-purple-500" />
+                    Problems solved
+                  </span>
+                  <span className="font-bold font-mono" style={{ color: 'var(--text-main)' }}>
+                    {hoveredDay.problemsSolved ?? 0}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="flex items-center gap-1.5" style={{ color: 'var(--text-sub)' }}>
+                    <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
+                    Total submissions
+                  </span>
+                  <span className="font-bold font-mono" style={{ color: 'var(--text-main)' }}>
+                    {hoveredDay.totalSubmissions ?? 0}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="flex items-center gap-1.5" style={{ color: 'var(--text-sub)' }}>
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    Accepted
+                  </span>
+                  <span className="font-bold font-mono" style={{ color: 'var(--text-main)' }}>
+                    {hoveredDay.count ?? 0}
+                  </span>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )}
       </div>
 
       {/* 4. TOPIC-WISE CODING SKILLS & RADAR / PROGRESS BARS */}
@@ -888,6 +998,39 @@ export default function Profile() {
             </div>
 
             <form onSubmit={handleEditSubmit} className="mt-4 space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+              {/* Profile Photo Upload */}
+              <div className="flex items-center gap-4 rounded-2xl border border-purple-500/15 bg-purple-500/5 p-3.5">
+                <Avatar size={64} src={editForm.avatarUrl} className="ring-2 ring-purple-500/40" />
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="text-xs font-bold text-white">Profile Photo</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="btn-grad keep-white cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-bold" style={{ color: '#ffffff' }}>
+                      Upload Photo
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          handlePhotoSelect(e.target.files?.[0])
+                          e.target.value = ''
+                        }}
+                      />
+                    </label>
+                    {editForm.avatarUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setEditForm((prev) => ({ ...prev, avatarUrl: '' }))}
+                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[11px] font-semibold text-rose-400 hover:bg-rose-500/20"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-slate-400">PNG, JPG, or WebP (max 2 MB)</p>
+                  {photoError && <p className="text-[11px] font-semibold text-rose-400">{photoError}</p>}
+                </div>
+              </div>
+
               <div>
                 <label className="text-xs font-semibold text-slate-300">Full Name</label>
                 <input

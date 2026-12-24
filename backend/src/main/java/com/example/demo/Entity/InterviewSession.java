@@ -26,6 +26,40 @@ public class InterviewSession {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "resume_id")
+    private Resume resume;
+
+    @Column(length = 100)
+    private String company;
+
+    @Column(length = 120)
+    private String jobRole;
+
+    @Column(length = 30)
+    private String sessionMode; // LEARNING, ASSESSMENT
+
+    @Column(length = 50)
+    private String interviewType;
+
+    @Column(length = 40)
+    private String experienceLevel;
+
+    @Column(length = 500)
+    private String technologies;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private DifficultyLevel currentDifficulty;
+
+    @Column(columnDefinition = "LONGTEXT")
+    private String knowledgeProfileJson;
+
+    private Double readinessScore;
+
+    @Column(columnDefinition = "TEXT")
+    private String readinessEvidenceJson;
+
     @Column(nullable = false, length = 100)
     private String topic;
 

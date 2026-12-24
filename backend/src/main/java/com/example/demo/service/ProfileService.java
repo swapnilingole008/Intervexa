@@ -17,19 +17,22 @@ public class ProfileService {
     private final InterviewSessionRepository interviewSessionRepository;
     private final InterviewReportRepository interviewReportRepository;
     private final CodingService codingService;
+    private final com.example.demo.security.CryptoService cryptoService;
 
     public ProfileService(
             UserRepository userRepository,
             UserProfileRepository userProfileRepository,
             InterviewSessionRepository interviewSessionRepository,
             InterviewReportRepository interviewReportRepository,
-            CodingService codingService
+            CodingService codingService,
+            com.example.demo.security.CryptoService cryptoService
     ) {
         this.userRepository = userRepository;
         this.userProfileRepository = userProfileRepository;
         this.interviewSessionRepository = interviewSessionRepository;
         this.interviewReportRepository = interviewReportRepository;
         this.codingService = codingService;
+        this.cryptoService = cryptoService;
     }
 
     public Map<String, Object> getFullProfile(User user, int year) {
@@ -84,6 +87,13 @@ public class ProfileService {
         if (body.containsKey("education")) up.setEducation(str(body.get("education")));
         if (body.containsKey("branch")) up.setBranch(str(body.get("branch")));
         if (body.containsKey("experience")) up.setExperience(str(body.get("experience")));
+        if (body.containsKey("avatarUrl")) {
+            String av = str(body.get("avatarUrl"));
+            // Allow empty string (remove photo) or safe image data URL / https URL under ~2.8MB
+            if (av.isEmpty() || ((av.startsWith("data:image/") || av.startsWith("https://")) && av.length() <= 3_000_000)) {
+                up.setAvatarUrl(av.isEmpty() ? null : av);
+            }
+        }
 
         if (body.get("skills") instanceof List<?> skillsList) {
             up.setSkills(String.join(", ", skillsList.stream().map(String::valueOf).toList()));
@@ -93,6 +103,29 @@ public class ProfileService {
 
         userProfileRepository.save(up);
         return toProfileMap(user, up);
+    }
+
+    public boolean verifyCurrentPassword(User user, String currentPassword) {
+        if (currentPassword == null || currentPassword.isEmpty()) return false;
+        return cryptoService.verifyPassword(currentPassword, user.getPasswordHash());
+    }
+
+    @Transactional
+    public void changePassword(User user, String currentPassword, String newPassword) {
+        if (!verifyCurrentPassword(user, currentPassword)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.UNAUTHORIZED, "Current password is incorrect.");
+        }
+        if (newPassword == null || newPassword.length() < 6) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "New password must be at least 6 characters.");
+        }
+        if (cryptoService.verifyPassword(newPassword, user.getPasswordHash())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "New password must be different from your current password.");
+        }
+        user.setPasswordHash(cryptoService.hashPassword(newPassword));
+        userRepository.save(user);
     }
 
     public UserProfile createDefaultProfile(User user) {
@@ -134,6 +167,7 @@ public class ProfileService {
         m.put("github", up.getGithub() != null ? up.getGithub() : "");
         m.put("portfolio", up.getPortfolio() != null ? up.getPortfolio() : "");
         m.put("memberSince", up.getMemberSince() != null ? up.getMemberSince() : "2026");
+        m.put("avatarUrl", up.getAvatarUrl() != null ? up.getAvatarUrl() : "");
         m.put("skills", skillsList);
         return m;
     }
@@ -149,41 +183,45 @@ public class ProfileService {
     private Map<String, Object> buildInterviewPerformance(User user) {
         List<InterviewSession> sessions = interviewSessionRepository.findByUserIdOrderByStartedAtDesc(user.getId());
         List<Double> scores = new ArrayList<>();
+        List<Double> techScores = new ArrayList<>();
+        List<Double> probScores = new ArrayList<>();
+        List<Double> commScores = new ArrayList<>();
         for (InterviewSession s : sessions) {
             interviewReportRepository.findBySessionId(s.getId())
                     .ifPresent(r -> {
                         if (r.getOverallScore() != null) scores.add(r.getOverallScore());
+                        if (r.getTechnicalScore() != null) techScores.add(r.getTechnicalScore());
+                        if (r.getProblemSolvingScore() != null) probScores.add(r.getProblemSolvingScore());
+                        if (r.getCommunicationScore() != null) commScores.add(r.getCommunicationScore());
                     });
         }
         int total = sessions.size();
-        int avg = scores.isEmpty() ? 84 : (int) Math.round(scores.stream().mapToDouble(Double::doubleValue).average().orElse(84));
-        int best = scores.isEmpty() ? 94 : (int) Math.round(scores.stream().mapToDouble(Double::doubleValue).max().orElse(94));
+        int avg = scores.isEmpty() ? 0 : (int) Math.round(scores.stream().mapToDouble(Double::doubleValue).average().orElse(0));
+        int best = scores.isEmpty() ? 0 : (int) Math.round(scores.stream().mapToDouble(Double::doubleValue).max().orElse(0));
+        int techAvg = techScores.isEmpty() ? avg : (int) Math.round(techScores.stream().mapToDouble(Double::doubleValue).average().orElse(avg));
+        int probAvg = probScores.isEmpty() ? avg : (int) Math.round(probScores.stream().mapToDouble(Double::doubleValue).average().orElse(avg));
+        int commAvg = commScores.isEmpty() ? avg : (int) Math.round(commScores.stream().mapToDouble(Double::doubleValue).average().orElse(avg));
+        int delta = scores.size() >= 2 ? (int) Math.round(scores.get(0) - scores.get(scores.size() - 1)) : 0;
 
         List<Map<String, Object>> history = new ArrayList<>();
-        if (scores.isEmpty()) {
-            history.add(Map.of("session", "Baseline", "score", 72));
-            history.add(Map.of("session", "Current", "score", 87));
-        } else {
-            int idx = 1;
-            List<Double> rev = new ArrayList<>(scores);
-            Collections.reverse(rev);
-            for (Double sc : rev) {
-                history.add(Map.of("session", "Mock " + idx++, "score", Math.round(sc)));
-            }
+        int idx = 1;
+        List<Double> rev = new ArrayList<>(scores);
+        Collections.reverse(rev);
+        for (Double sc : rev) {
+            history.add(Map.of("session", "Mock " + idx++, "score", Math.round(sc)));
         }
 
         return Map.of(
                 "totalInterviews", total,
                 "averageScore", avg,
                 "bestScore", best,
-                "interviewReadiness", Math.min(98, Math.max(65, avg + 3)),
-                "delta", 5,
+                "interviewReadiness", avg,
+                "delta", delta,
                 "breakdown", List.of(
-                        Map.of("label", "Technical Mastery", "score", 88, "color", "#8b5cf6"),
-                        Map.of("label", "System Design", "score", 78, "color", "#6366f1"),
-                        Map.of("label", "Problem-Solving Depth", "score", 86, "color", "#0ea5e9"),
-                        Map.of("label", "Communication Clarity", "score", 82, "color", "#10b981"),
-                        Map.of("label", "Confidence & Poise", "score", 80, "color", "#f59e0b")
+                        Map.of("label", "Technical Mastery", "score", techAvg, "color", "#8b5cf6"),
+                        Map.of("label", "Problem-Solving Depth", "score", probAvg, "color", "#0ea5e9"),
+                        Map.of("label", "Communication Clarity", "score", commAvg, "color", "#10b981"),
+                        Map.of("label", "Overall Session Avg", "score", avg, "color", "#f59e0b")
                 ),
                 "history", history
         );

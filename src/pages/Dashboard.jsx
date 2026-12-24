@@ -75,8 +75,8 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* AI Interview Coach / Assistant Column */}
-      <div className="lg:col-span-12 xl:col-span-3">
+      {/* AI Interview Coach / Assistant Column (Sticky so only chat scrolls internally) */}
+      <div className="lg:col-span-12 xl:col-span-3 xl:sticky xl:top-20 xl:self-start">
         <AIAssistant suggestions={data.assistantSuggestions || []} />
       </div>
     </div>

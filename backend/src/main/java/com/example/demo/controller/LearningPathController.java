@@ -88,10 +88,11 @@ public class LearningPathController {
                 .toList();
 
         Map<String, Object> stats = codingService.getStatistics(user);
-        int totalCurriculumProbs = 9;
-        int cleared = (int) List.of(1L, 2L, 3L, 4L, 6L, 7L, 11L, 10L, 12L, 9L).stream()
+        List<Long> curriculumIds = List.of(1L, 2L, 3L, 4L, 6L, 7L, 11L, 10L, 12L, 9L);
+        int totalCurriculumProbs = curriculumIds.size();
+        int cleared = (int) curriculumIds.stream()
                 .filter(solvedIds::contains).count();
-        int completionPct = Math.min(100, (int) Math.round((cleared * 100.0) / totalCurriculumProbs));
+        int completionPct = totalCurriculumProbs == 0 ? 0 : Math.min(100, (int) Math.round((cleared * 100.0) / totalCurriculumProbs));
 
         return Map.of(
                 "streak", stats.get("currentStreak"),

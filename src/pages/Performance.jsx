@@ -25,6 +25,7 @@ import {
   Target,
   Check,
 } from 'lucide-react'
+import { jsPDF } from 'jspdf'
 import { api } from '../data/api.js'
 
 const metricOptions = [
@@ -107,6 +108,188 @@ export default function Performance() {
   }, [recentSessions, sessionFilter])
 
   const handleDownload = () => {
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' })
+    const pageW = doc.internal.pageSize.getWidth()
+    const margin = 40
+    const contentW = pageW - margin * 2
+    const nowStr = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+    const reportId = `IVX-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(Date.now()).slice(-4)}`
+
+    // ---- Top Branded Receipt Header Band ----
+    doc.setFillColor(46, 16, 101) // deep Intervexa indigo-purple
+    doc.rect(0, 0, pageW, 108, 'F')
+    doc.setFillColor(124, 58, 237)
+    doc.rect(0, 104, pageW, 4, 'F')
+
+    // Company Logo Mark + Name
+    doc.setFillColor(255, 255, 255)
+    doc.roundedRect(margin, 28, 36, 36, 8, 8, 'F')
+    doc.setTextColor(88, 28, 135)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(18)
+    doc.text('I', margin + 15, 53)
+
+    doc.setTextColor(255, 255, 255)
+    doc.setFontSize(22)
+    doc.text('INTERVEXA AI', margin + 48, 46)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(9.5)
+    doc.setTextColor(216, 180, 254)
+    doc.text('AI Mock Interview & Technical Readiness Scorecard', margin + 48, 62)
+
+    // Receipt metadata (right side)
+    doc.setTextColor(241, 245, 249)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(9)
+    doc.text(`REPORT ID: ${reportId}`, pageW - margin, 42, { align: 'right' })
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8.5)
+    doc.setTextColor(226, 232, 240)
+    doc.text(`Generated: ${nowStr}`, pageW - margin, 56, { align: 'right' })
+    doc.text(`Candidate: ${perfData?.candidateName || 'Candidate'}`, pageW - margin, 70, { align: 'right' })
+    if (perfData?.candidateEmail) {
+      doc.text(perfData.candidateEmail, pageW - margin, 83, { align: 'right' })
+    }
+
+    let y = 132
+
+    // ---- Executive KPI Receipt Strip ----
+    doc.setTextColor(30, 41, 59)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(11)
+    doc.text('EXECUTIVE PERFORMANCE SUMMARY', margin, y)
+    y += 12
+
+    const kpiBoxes = [
+      { label: 'READINESS', val: `${kpis.readiness ?? 0}%`, sub: 'Company Avg' },
+      { label: 'MOCK AVG', val: `${kpis.mockAverage ?? 0}%`, sub: `Best: ${kpis.personalBest ?? 0}%` },
+      { label: 'TOTAL MOCKS', val: `${kpis.completedMocks ?? 0}/${kpis.totalMocks ?? 0}`, sub: 'Completed/All' },
+      { label: 'CODING DSA', val: `${kpis.solvedCount ?? 0}/${kpis.totalProblems ?? 0}`, sub: `${kpis.dsaAcceptance || '0.0%'} Acc` },
+    ]
+    const boxGap = 10
+    const boxW = (contentW - boxGap * 3) / 4
+    kpiBoxes.forEach((b, i) => {
+      const bx = margin + i * (boxW + boxGap)
+      doc.setFillColor(248, 250, 252)
+      doc.setDrawColor(226, 232, 240)
+      doc.roundedRect(bx, y, boxW, 62, 6, 6, 'FD')
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(7.5)
+      doc.setTextColor(100, 116, 139)
+      doc.text(b.label, bx + boxW / 2, y + 17, { align: 'center' })
+      doc.setFontSize(18)
+      doc.setTextColor(76, 29, 149)
+      doc.text(b.val, bx + boxW / 2, y + 39, { align: 'center' })
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(7.5)
+      doc.setTextColor(71, 85, 105)
+      doc.text(b.sub, bx + boxW / 2, y + 53, { align: 'center' })
+    })
+    y += 88
+
+    // ---- Competency Pillars Breakdown Table ----
+    doc.setTextColor(30, 41, 59)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(11)
+    doc.text('CORE COMPETENCY BREAKDOWN', margin, y)
+    y += 10
+    doc.setDrawColor(203, 213, 225)
+    doc.line(margin, y, pageW - margin, y)
+    y += 14
+
+    competencies.forEach((c) => {
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(9.5)
+      doc.setTextColor(30, 41, 59)
+      doc.text(c.pillar, margin, y)
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(8.5)
+      doc.setTextColor(100, 116, 139)
+      doc.text(`${c.level}  (Target: ${c.benchmark}%)`, margin + 170, y)
+
+      // Progress bar
+      const barX = margin + 305
+      const barW = contentW - 355
+      doc.setFillColor(226, 232, 240)
+      doc.roundedRect(barX, y - 7, barW, 8, 4, 4, 'F')
+      doc.setFillColor(124, 58, 237)
+      doc.roundedRect(barX, y - 7, Math.max(2, (barW * Math.min(100, c.score)) / 100), 8, 4, 4, 'F')
+
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(9.5)
+      doc.setTextColor(15, 23, 42)
+      doc.text(`${c.score}%`, pageW - margin, y, { align: 'right' })
+      y += 22
+    })
+
+    y += 8
+    // ---- Interview Session Ledger (Receipt Style) ----
+    doc.setTextColor(30, 41, 59)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(11)
+    doc.text('INTERVIEW SESSION LEDGER', margin, y)
+    y += 10
+    doc.setFillColor(241, 245, 249)
+    doc.rect(margin, y, contentW, 22, 'F')
+    doc.setFontSize(8)
+    doc.setTextColor(71, 85, 105)
+    doc.text('SESSION / COMPANY', margin + 8, y + 14)
+    doc.text('DATE', margin + 265, y + 14)
+    doc.text('STATUS', margin + 355, y + 14)
+    doc.text('SCORE', pageW - margin - 8, y + 14, { align: 'right' })
+    y += 22
+
+    if (recentSessions.length === 0) {
+      doc.setFont('helvetica', 'italic')
+      doc.setFontSize(9)
+      doc.setTextColor(100, 116, 139)
+      doc.text('No interview sessions recorded yet.', margin + 8, y + 18)
+      y += 30
+    } else {
+      recentSessions.slice(0, 12).forEach((s, idx) => {
+        if (y > 740) {
+          doc.addPage()
+          y = 48
+        }
+        if (idx % 2 === 1) {
+          doc.setFillColor(248, 250, 252)
+          doc.rect(margin, y, contentW, 22, 'F')
+        }
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(8.5)
+        doc.setTextColor(30, 41, 59)
+        const title = String(s.title || '').length > 42 ? String(s.title).slice(0, 39) + '...' : String(s.title || '')
+        doc.text(title, margin + 8, y + 14)
+        doc.setFont('helvetica', 'normal')
+        doc.setTextColor(71, 85, 105)
+        doc.text(String(s.date || ''), margin + 265, y + 14)
+        doc.setTextColor(s.status === 'Passed' ? 5 : 180, s.status === 'Passed' ? 150 : 83, s.status === 'Passed' ? 105 : 9)
+        doc.text(String(s.status || ''), margin + 355, y + 14)
+        doc.setFont('helvetica', 'bold')
+        doc.setTextColor(15, 23, 42)
+        doc.text(s.status === 'In Progress' ? '—' : `${s.score}%`, pageW - margin - 8, y + 14, { align: 'right' })
+        doc.setDrawColor(241, 245, 249)
+        doc.line(margin, y + 22, pageW - margin, y + 22)
+        y += 22
+      })
+    }
+
+    // ---- Footer Disclaimer ----
+    const footerY = doc.internal.pageSize.getHeight() - 36
+    doc.setDrawColor(203, 213, 225)
+    doc.line(margin, footerY - 12, pageW - margin, footerY - 12)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.setTextColor(100, 116, 139)
+    doc.text(
+      'Generated by Intervexa AI • Readiness scores reflect recorded practice evidence only, not actual hiring probability.',
+      pageW / 2,
+      footerY,
+      { align: 'center' }
+    )
+    doc.text(`Official Diagnostic Copy • ${reportId}`, pageW / 2, footerY + 12, { align: 'center' })
+
+    doc.save(`intervexa-performance-report-${new Date().toISOString().slice(0, 10)}.pdf`)
     setDownloadToast(true)
     setTimeout(() => setDownloadToast(false), 2500)
   }
@@ -125,7 +308,7 @@ export default function Performance() {
       {downloadToast && (
         <div className="fixed top-6 right-6 z-50 flex items-center gap-2 rounded-2xl bg-purple-600 px-4 py-2.5 text-xs font-bold text-white shadow-2xl animate-fade-in">
           <Check size={16} />
-          <span>Candidate Diagnostic PDF Report downloaded!</span>
+          <span>Candidate Diagnostic Report downloaded!</span>
         </div>
       )}
 
@@ -206,13 +389,13 @@ export default function Performance() {
               Interview Readiness
             </span>
             <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-3xl font-black text-white">87%</span>
-              <span className="flex items-center text-xs font-bold text-emerald-500">
-                <TrendingUp size={13} className="mr-0.5" /> +5.4%
+              <span className="text-3xl font-black text-white">{kpis.readiness ?? 0}%</span>
+              <span className={`flex items-center text-xs font-bold ${(kpis.readinessDelta ?? 0) >= 0 ? 'text-emerald-500' : 'text-amber-500'}`}>
+                <TrendingUp size={13} className="mr-0.5" /> {(kpis.readinessDelta ?? 0) >= 0 ? '+' : ''}{kpis.readinessDelta ?? 0}%
               </span>
             </div>
             <span className="mt-1 block text-[11px] text-purple-600 font-semibold">
-              Top 10% percentile
+              From {kpis.completedMocks ?? 0} completed mocks
             </span>
           </div>
           <div className="relative h-14 w-14 shrink-0">
@@ -226,7 +409,7 @@ export default function Performance() {
               />
               <path
                 className="text-purple-500"
-                strokeDasharray="87, 100"
+                strokeDasharray={`${Math.min(100, kpis.readiness ?? 0)}, 100`}
                 strokeWidth="3.5"
                 strokeLinecap="round"
                 stroke="currentColor"
@@ -235,7 +418,7 @@ export default function Performance() {
               />
             </svg>
             <span className="absolute inset-0 flex items-center justify-center text-xs font-black text-white">
-              87%
+              {kpis.readiness ?? 0}%
             </span>
           </div>
         </div>
@@ -251,9 +434,9 @@ export default function Performance() {
             </span>
           </div>
           <div className="mt-2">
-            <div className="text-3xl font-black text-white">84%</div>
+            <div className="text-3xl font-black text-white">{kpis.mockAverage ?? 0}%</div>
             <p className="mt-1 text-[11px] text-slate-400">
-              Personal Best: <strong className="text-emerald-500">94%</strong> (14 total mocks)
+              Personal Best: <strong className="text-emerald-500">{kpis.personalBest ?? 0}%</strong> ({kpis.totalMocks ?? 0} total mocks)
             </p>
           </div>
         </div>
@@ -287,9 +470,9 @@ export default function Performance() {
             </span>
           </div>
           <div className="mt-2">
-            <div className="text-3xl font-black text-white">82%</div>
+            <div className="text-3xl font-black text-white">{kpis.communicationIndex ?? 0}%</div>
             <p className="mt-1 text-[11px] text-slate-400">
-              Speech Pace: <strong className="text-white">142 WPM</strong> (Optimal)
+              Based on <strong className="text-white">{kpis.completedMocks ?? 0}</strong> evaluated sessions
             </p>
           </div>
         </div>
@@ -377,7 +560,7 @@ export default function Performance() {
             </div>
           </div>
           <span className="font-semibold text-purple-600">
-            {metricKey === 'overall' ? 'Current score is +2.0% above target threshold' : 'On track for SDE II interviews'}
+            Target bar: 75% • Current avg: {kpis.readiness ?? 0}%
           </span>
         </div>
       </div>

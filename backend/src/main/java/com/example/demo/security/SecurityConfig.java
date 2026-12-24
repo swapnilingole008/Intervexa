@@ -39,7 +39,14 @@ public class SecurityConfig {
                 }))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/api/auth/signin", "/api/auth/signup", "/api/auth/forgot-password").permitAll()
+                        .requestMatchers(
+                                "/api/auth/signin",
+                                "/api/auth/signup",
+                                "/api/auth/verify-signup-otp",
+                                "/api/auth/resend-otp",
+                                "/api/auth/login-otp/**",
+                                "/api/auth/forgot-password"
+                        ).permitAll()
                         .requestMatchers("/api/public/**").permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated()

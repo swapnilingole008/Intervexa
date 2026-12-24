@@ -32,6 +32,7 @@ import {
   Minimize2,
 } from 'lucide-react'
 import { api } from '../data/api.js'
+import CopilotMarkdown from '../components/CopilotMarkdown.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 
 export default function CodingWorkspace() {
@@ -43,10 +44,46 @@ export default function CodingWorkspace() {
   const [problem, setProblem] = useState(null)
   const [language, setLanguage] = useState('javascript')
   const [code, setCode] = useState('')
+  const savedCodeRef = useRef({})
   const [aiActions, setAiActions] = useState([])
   const [activeLeftTab, setActiveLeftTab] = useState('description')
   const [activeBottomTab, setActiveBottomTab] = useState('testcases')
+  const [bottomPanelHeight, setBottomPanelHeight] = useState(220)
+  const [isDraggingPanel, setIsDraggingPanel] = useState(false)
+  const dragStartRef = useRef({ y: 0, h: 220 })
   const [activeTestCaseIdx, setActiveTestCaseIdx] = useState(0)
+
+  useEffect(() => {
+    if (!isDraggingPanel) return
+    const onMove = (e) => {
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY
+      const delta = dragStartRef.current.y - clientY
+      const maxH = Math.max(260, window.innerHeight - 180)
+      const next = Math.max(46, Math.min(maxH, dragStartRef.current.h + delta))
+      setBottomPanelHeight(next)
+    }
+    const onUp = () => setIsDraggingPanel(false)
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    window.addEventListener('touchmove', onMove)
+    window.addEventListener('touchend', onUp)
+    document.body.style.userSelect = 'none'
+    document.body.style.cursor = 'row-resize'
+    return () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('touchmove', onMove)
+      window.removeEventListener('touchend', onUp)
+      document.body.style.userSelect = ''
+      document.body.style.cursor = ''
+    }
+  }, [isDraggingPanel])
+
+  const startPanelResize = (e) => {
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY
+    dragStartRef.current = { y: clientY, h: bottomPanelHeight }
+    setIsDraggingPanel(true)
+  }
   const [customTestCaseInput, setCustomTestCaseInput] = useState('')
   const [useCustomInput, setUseCustomInput] = useState(false)
   const [mobileView, setMobileView] = useState('problem')
@@ -84,6 +121,7 @@ export default function CodingWorkspace() {
         }
         setProblem(p)
         setIsBookmarked(p.bookmarked)
+        savedCodeRef.current = { ...(p.savedCode || {}) }
         setCode(p.savedCode?.[language] || p.starterCode?.[language] || '')
         setRunResult(null)
         setSubmissionResult(null)
@@ -95,7 +133,7 @@ export default function CodingWorkspace() {
   const handleLanguageChange = (newLang) => {
     setLanguage(newLang)
     if (problem) {
-      setCode(problem.savedCode?.[newLang] || problem.starterCode?.[newLang] || '')
+      setCode(savedCodeRef.current?.[newLang] || problem.starterCode?.[newLang] || '')
     }
   }
 
@@ -103,7 +141,7 @@ export default function CodingWorkspace() {
     const next = val || ''
     setCode(next)
     if (problem) {
-      problem.savedCode = { ...(problem.savedCode || {}), [language]: next }
+      savedCodeRef.current = { ...savedCodeRef.current, [language]: next }
       clearTimeout(saveTimerRef.current)
       saveTimerRef.current = setTimeout(() => {
         api.saveProblemCode(problem.id, language, next).catch(() => {})
@@ -137,11 +175,12 @@ export default function CodingWorkspace() {
     setRunResult(null)
 
     try {
+      const trimmedCustom = customTestCaseInput.trim()
       const res = await api.runCode({
         problemId: problem.id,
         language,
         code,
-        customInput: useCustomInput ? customTestCaseInput : null,
+        customInput: trimmedCustom ? trimmedCustom : null,
       })
       setRunResult(res)
     } catch (e) {
@@ -303,7 +342,8 @@ export default function CodingWorkspace() {
             </button>
             <button
               onClick={() => nav(`/coding-practice/problem/${problem.id + 1}`)}
-              className="rounded p-1 text-slate-400 hover:bg-purple-500/10 hover:text-white"
+              disabled={problem.id >= 12}
+              className="rounded p-1 text-slate-400 hover:bg-purple-500/10 hover:text-white disabled:opacity-30"
               title="Next Problem"
             >
               <ChevronRight size={16} />
@@ -407,7 +447,6 @@ export default function CodingWorkspace() {
             {[
               { id: 'description', label: 'Description', icon: BookOpen },
               { id: 'editorial', label: 'Editorial', icon: Lightbulb },
-              { id: 'solutions', label: 'Solutions', icon: FileCode },
               { id: 'submissions', label: `Submissions (${problem.submissions?.length || 0})`, icon: History },
             ].map(({ id, label, icon: Icon }) => (
               <button
@@ -564,28 +603,6 @@ export default function CodingWorkspace() {
               </div>
             )}
 
-            {/* Solutions Tab */}
-            {activeLeftTab === 'solutions' && (
-              <div className="flex flex-col gap-4 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-white text-sm">Reference Solution ({language.toUpperCase()})</span>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(problem.starterCode?.[language] || '')
-                      alert('Solution copied to clipboard!')
-                    }}
-                    className="flex items-center gap-1 text-[11px] font-semibold text-purple-600 hover:underline"
-                  >
-                    <Copy size={12} />
-                    <span>Copy Code</span>
-                  </button>
-                </div>
-                <pre className="card overflow-x-auto rounded-xl p-4 font-mono text-xs text-slate-200">
-                  {problem.starterCode?.[language] || '// Solution template'}
-                </pre>
-              </div>
-            )}
-
             {/* Submissions Tab */}
             {activeLeftTab === 'submissions' && (
               <div className="flex flex-col gap-3">
@@ -671,16 +688,39 @@ export default function CodingWorkspace() {
             />
           </div>
 
-          {/* Bottom Test Cases & Execution Panel */}
+          {/* Draggable Up/Down Resize Handle */}
           <div
-            className="flex h-[210px] shrink-0 min-w-0 flex-col border-t overflow-hidden"
-            style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}
+            role="separator"
+            aria-orientation="horizontal"
+            onMouseDown={startPanelResize}
+            onTouchStart={startPanelResize}
+            onDoubleClick={() => setBottomPanelHeight((h) => (h > 300 ? 220 : Math.min(460, window.innerHeight - 200)))}
+            title="Drag up or down to resize Test Cases panel (double-click to toggle)"
+            className={`group flex h-2.5 shrink-0 cursor-row-resize items-center justify-center border-t transition-colors ${
+              isDraggingPanel ? 'bg-purple-500/35 border-purple-500' : 'bg-slate-900/40 hover:bg-purple-500/20 border-purple-500/20'
+            }`}
+          >
+            <span className={`h-1 w-12 rounded-full transition-colors ${
+              isDraggingPanel ? 'bg-purple-400' : 'bg-slate-500/60 group-hover:bg-purple-400'
+            }`} />
+          </div>
+
+          {/* Bottom Test Cases & Execution Panel (Resizable height!) */}
+          <div
+            className="flex shrink-0 min-w-0 flex-col overflow-hidden"
+            style={{
+              height: `${bottomPanelHeight}px`,
+              background: 'var(--card-bg)',
+            }}
           >
             {/* Bottom Tabs */}
-            <div className="flex items-center justify-between border-b px-3" style={{ borderColor: 'var(--card-border)' }}>
+            <div className="flex shrink-0 items-center justify-between border-b px-3" style={{ borderColor: 'var(--card-border)' }}>
               <div className="flex items-center">
                 <button
-                  onClick={() => setActiveBottomTab('testcases')}
+                  onClick={() => {
+                    setActiveBottomTab('testcases')
+                    if (bottomPanelHeight < 140) setBottomPanelHeight(220)
+                  }}
                   className={`border-b-2 px-3 py-2 text-xs font-semibold transition-all ${
                     activeBottomTab === 'testcases'
                       ? 'border-purple-500 text-purple-600'
@@ -690,7 +730,10 @@ export default function CodingWorkspace() {
                   Test Cases
                 </button>
                 <button
-                  onClick={() => setActiveBottomTab('result')}
+                  onClick={() => {
+                    setActiveBottomTab('result')
+                    if (bottomPanelHeight < 140) setBottomPanelHeight(260)
+                  }}
                   className={`flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition-all ${
                     activeBottomTab === 'result'
                       ? 'border-purple-500 text-purple-600'
@@ -704,79 +747,161 @@ export default function CodingWorkspace() {
                 </button>
               </div>
 
-              {activeBottomTab === 'testcases' && (
+              <div className="flex items-center gap-2.5">
+                {activeBottomTab === 'testcases' && (
+                  <button
+                    onClick={() => {
+                      const customIdx = (problem.testCases?.length || 0)
+                      if (!useCustomInput) {
+                        setUseCustomInput(true)
+                        setActiveTestCaseIdx(customIdx)
+                      } else {
+                        setUseCustomInput(false)
+                        setActiveTestCaseIdx(0)
+                      }
+                      if (bottomPanelHeight < 220) setBottomPanelHeight(260)
+                    }}
+                    className={`text-[11px] font-semibold transition-colors ${
+                      useCustomInput ? 'text-purple-400' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {useCustomInput ? 'Close Custom Input' : `+ Add Case ${(problem.testCases?.length || 0) + 1} (Custom)`}
+                  </button>
+                )}
+
                 <button
-                  onClick={() => setUseCustomInput((v) => !v)}
-                  className={`text-[11px] font-semibold transition-colors ${
-                    useCustomInput ? 'text-purple-600' : 'text-slate-400 hover:text-white'
-                  }`}
+                  type="button"
+                  onClick={() => setBottomPanelHeight((h) => (h <= 60 ? 260 : 46))}
+                  title={bottomPanelHeight <= 60 ? 'Expand Test Panel' : 'Collapse Test Panel'}
+                  className="rounded-md px-1.5 py-1 text-[10px] font-bold text-slate-400 hover:bg-purple-500/15 hover:text-purple-400 transition"
                 >
-                  {useCustomInput ? '✓ Custom Input Enabled' : '+ Custom Input'}
+                  {bottomPanelHeight <= 60 ? '▲ Expand' : '▼ Collapse'}
                 </button>
-              )}
+              </div>
             </div>
 
             {/* Bottom Tab Content */}
             <div className="flex-1 overflow-y-auto p-3 text-xs">
-              {activeBottomTab === 'testcases' && (
-                <div className="flex flex-col gap-2.5">
-                  {!useCustomInput ? (
-                    <>
-                      {/* Case selector pills */}
-                      <div className="flex items-center gap-2">
-                        {problem.testCases?.map((tc, idx) => (
-                          <button
-                            key={idx}
-                            onClick={() => setActiveTestCaseIdx(idx)}
-                            className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
-                              activeTestCaseIdx === idx
-                                ? 'bg-purple-600 text-white shadow-sm'
-                                : 'bg-white/5 text-slate-400 hover:bg-white/10'
-                            }`}
-                          >
-                            Case {idx + 1}
-                          </button>
-                        ))}
-                      </div>
+              {activeBottomTab === 'testcases' && (() => {
+                const baseCases = problem.testCases || []
+                const customIdx = baseCases.length
+                const hasCustom = customTestCaseInput.trim().length > 0
+                const isCustomActive = useCustomInput || activeTestCaseIdx === customIdx
 
-                      {/* Active Case input view */}
+                return (
+                  <div className="flex flex-col gap-2.5">
+                    {/* Case selector pills: built-in cases + single replaceable Custom slot */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {baseCases.map((_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setUseCustomInput(false)
+                            setActiveTestCaseIdx(idx)
+                          }}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
+                            !isCustomActive && activeTestCaseIdx === idx
+                              ? 'bg-purple-600 text-white shadow-sm'
+                              : 'bg-white/5 text-slate-400 hover:bg-white/10'
+                          }`}
+                        >
+                          Case {idx + 1}
+                        </button>
+                      ))}
+
+                      {hasCustom && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUseCustomInput(true)
+                            setActiveTestCaseIdx(customIdx)
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
+                            isCustomActive
+                              ? 'bg-purple-600 text-white shadow-sm'
+                              : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25'
+                          }`}
+                        >
+                          <span>Case {customIdx + 1} (Custom)</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {!isCustomActive ? (
                       <div className="flex flex-col gap-2 font-mono">
                         <div>
                           <div className="text-[10px] text-slate-400 uppercase tracking-wider mb-1 font-sans">
                             Input:
                           </div>
-                          <pre className="card rounded-lg p-2.5 text-xs text-slate-200 overflow-x-auto"
+                          <pre
+                            className="card rounded-lg p-2.5 text-xs text-slate-200 overflow-x-auto"
                             style={{ background: 'var(--subbox-bg)' }}
                           >
-                            {problem.testCases?.[activeTestCaseIdx]?.input}
+                            {baseCases[activeTestCaseIdx]?.input}
                           </pre>
                         </div>
                         <div>
                           <div className="text-[10px] text-slate-400 uppercase tracking-wider mb-1 font-sans">
                             Expected Output:
                           </div>
-                          <pre className="card rounded-lg p-2 text-xs text-purple-400 overflow-x-auto"
+                          <pre
+                            className="card rounded-lg p-2 text-xs text-purple-400 overflow-x-auto"
                             style={{ background: 'var(--subbox-bg)' }}
                           >
-                            {problem.testCases?.[activeTestCaseIdx]?.expected}
+                            {baseCases[activeTestCaseIdx]?.expected}
                           </pre>
                         </div>
                       </div>
-                    </>
-                  ) : (
-                    <div>
-                      <div className="text-xs font-semibold text-slate-300 mb-1">Custom Testcase Input:</div>
-                      <textarea
-                        value={customTestCaseInput}
-                        onChange={(e) => setCustomTestCaseInput(e.target.value)}
-                        placeholder={`Enter input matching constraints, e.g.:\n[2, 7, 11, 15]\n9`}
-                        className="card w-full h-24 p-2.5 font-mono text-xs rounded-xl outline-none focus:border-purple-400"
-                        style={{ background: 'var(--input-bg)', color: 'var(--input-text)' }}
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-300">
+                            Case {customIdx + 1} — Custom Test Input (replaces previous custom case)
+                          </span>
+                          {hasCustom && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCustomTestCaseInput('')
+                                setUseCustomInput(false)
+                                setActiveTestCaseIdx(0)
+                              }}
+                              className="text-[11px] font-semibold text-rose-400 hover:underline"
+                            >
+                              Remove Case {customIdx + 1}
+                            </button>
+                          )}
+                        </div>
+                        {baseCases[0]?.input && (
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-purple-500/20 bg-purple-500/5 px-2.5 py-1.5 text-[11px]">
+                            <span className="text-slate-400 font-mono truncate">
+                              Format example: {baseCases[0].input.replace(/\n/g, ' ↵ ')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setCustomTestCaseInput(baseCases[0].input)}
+                              className="shrink-0 font-semibold text-purple-400 hover:underline"
+                            >
+                              Use Example
+                            </button>
+                          </div>
+                        )}
+                        <textarea
+                          value={customTestCaseInput}
+                          onChange={(e) => setCustomTestCaseInput(e.target.value)}
+                          placeholder={baseCases[0]?.input || 'Enter input matching the example format above...'}
+                          className="card w-full h-24 p-2.5 font-mono text-xs rounded-xl outline-none focus:border-purple-400"
+                          style={{ background: 'var(--input-bg)', color: 'var(--input-text)' }}
+                        />
+                        <p className="text-[10px] text-slate-400">
+                          Click <strong>Run</strong> to execute Case 1–{customIdx} plus your Case {customIdx + 1} custom input and see the exact output.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
 
               {activeBottomTab === 'result' && (
                 <div className="flex flex-col gap-2.5">
@@ -795,30 +920,60 @@ export default function CodingWorkspace() {
                         </p>
                       </div>
                     ) : (
-                      <div className="flex flex-col gap-3">
-                        <div className="flex items-center justify-between">
+                      <div className="flex flex-col gap-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             {submissionResult.status === 'Accepted' ? (
-                              <CheckCircle2 size={22} className="text-emerald-500" />
+                              <CheckCircle2 size={20} className="text-emerald-500" />
                             ) : (
-                              <XCircle size={22} className="text-rose-500" />
+                              <XCircle size={20} className="text-rose-500" />
                             )}
                             <span
-                              className={`text-lg font-black ${
+                              className={`text-base font-black ${
                                 submissionResult.status === 'Accepted' ? 'text-emerald-500' : 'text-rose-500'
                               }`}
                             >
                               {submissionResult.status}
                             </span>
                           </div>
-                          <span className="text-xs text-slate-400 font-mono">
-                            {submissionResult.passedTestCases} / {submissionResult.totalTestCases} Testcases Passed
-                          </span>
+                          <div className="flex items-center gap-3 text-[11px] text-slate-400 font-mono">
+                            <span>{submissionResult.passedTestCases} / {submissionResult.totalTestCases} Passed</span>
+                            {submissionResult.runtime && <span>{submissionResult.runtime}</span>}
+                            {submissionResult.memory && <span>{submissionResult.memory}</span>}
+                          </div>
                         </div>
                         {submissionResult.error && (
-                          <pre className="rounded-lg bg-rose-500/10 border border-rose-500/20 p-2.5 font-mono text-xs text-rose-400">
+                          <pre className="rounded-lg bg-rose-500/10 border border-rose-500/20 p-2.5 font-mono text-[11px] text-rose-400 whitespace-pre-wrap overflow-x-auto">
                             {submissionResult.error}
                           </pre>
+                        )}
+                        {Array.isArray(submissionResult.results) && submissionResult.results.length > 0 && (
+                          <div className="space-y-1.5 font-mono">
+                            {submissionResult.results.map((r) => (
+                              <div
+                                key={r.index}
+                                className={`rounded-lg border p-2 text-[11px] ${
+                                  r.passed
+                                    ? 'border-emerald-500/25 bg-emerald-500/5'
+                                    : 'border-rose-500/25 bg-rose-500/5'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className={r.passed ? 'font-bold text-emerald-400' : 'font-bold text-rose-400'}>
+                                    {r.passed ? '✓' : '✗'} Case {r.index}{r.hidden ? ' (Hidden)' : ''}
+                                  </span>
+                                  <span className="text-slate-400">{r.runtimeMs} ms</span>
+                                </div>
+                                {!r.hidden && (
+                                  <div className="mt-1 space-y-0.5 text-slate-300">
+                                    <div>Expected: <span className="text-emerald-300">{r.expected}</span></div>
+                                    <div>Output: <span className={r.passed ? 'text-emerald-300' : 'text-rose-300'}>{r.actual || '(empty)'}</span></div>
+                                  </div>
+                                )}
+                                {r.stderr && <div className="mt-1 text-rose-400 whitespace-pre-wrap">{r.stderr}</div>}
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </div>
                     )
@@ -833,11 +988,56 @@ export default function CodingWorkspace() {
                       </div>
                     ) : (
                       <div className="flex flex-col gap-2.5 font-mono">
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-sans">
+                          <span
+                            className={`text-sm font-black ${
+                              runResult.status === 'Accepted' ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {runResult.status}
+                          </span>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            {runResult.passedTestCases ?? 0} / {runResult.totalTestCases ?? 0} Passed • {runResult.runtime || '-'}
+                          </span>
+                        </div>
                         {runResult.error && (
-                          <pre className="rounded-lg bg-rose-500/10 border border-rose-500/20 p-2.5 text-xs text-rose-400 overflow-x-auto whitespace-pre-wrap">
+                          <pre className="rounded-lg bg-rose-500/10 border border-rose-500/20 p-2.5 text-[11px] text-rose-400 overflow-x-auto whitespace-pre-wrap">
                             {runResult.error}
                           </pre>
                         )}
+                        {Array.isArray(runResult.results) && runResult.results.map((r) => {
+                          const isCustomCase = !r.expected && r.index === runResult.results.length && customTestCaseInput.trim().length > 0
+                          return (
+                          <div
+                            key={r.index}
+                            className={`rounded-lg border p-2 text-[11px] space-y-0.5 ${
+                              isCustomCase && !r.stderr
+                                ? 'border-purple-500/30 bg-purple-500/5'
+                                : r.passed
+                                ? 'border-emerald-500/25 bg-emerald-500/5'
+                                : 'border-rose-500/25 bg-rose-500/5'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className={
+                                isCustomCase && !r.stderr
+                                  ? 'font-bold text-purple-400'
+                                  : r.passed
+                                  ? 'font-bold text-emerald-400'
+                                  : 'font-bold text-rose-400'
+                              }>
+                                {isCustomCase ? '★' : (r.passed ? '✓' : '✗')} Case {r.index}{isCustomCase ? ' (Custom)' : ''}
+                              </span>
+                              <span className="text-slate-400">{r.runtimeMs} ms</span>
+                            </div>
+                            <div className="text-slate-300">Input: <span className="text-slate-200">{r.input}</span></div>
+                            {r.expected && <div className="text-slate-300">Expected: <span className="text-emerald-300">{r.expected}</span></div>}
+                            <div className="text-slate-300">Output: <span className={isCustomCase && !r.stderr ? 'text-purple-300 font-bold' : (r.passed ? 'text-emerald-300' : 'text-rose-300')}>{r.actual || '(empty)'}</span></div>
+                            {r.stdout && <div className="text-slate-400 whitespace-pre-wrap">Console: {r.stdout}</div>}
+                            {r.stderr && <div className="text-rose-400 whitespace-pre-wrap">{r.stderr}</div>}
+                          </div>
+                          )
+                        })}
                       </div>
                     )
                   ) : (
@@ -866,7 +1066,7 @@ export default function CodingWorkspace() {
                 </span>
                 <div>
                   <h3 className="text-xs font-bold text-white">AI Coding Copilot</h3>
-                  <span className="text-[10px] text-emerald-500 font-semibold">Gemini 1.5 Pro</span>
+                  <span className="text-[10px] text-emerald-500 font-semibold">Ollama • Qwen3 1.7B</span>
                 </div>
               </div>
               <button
@@ -922,18 +1122,18 @@ export default function CodingWorkspace() {
                   }`}
                 >
                   <div
-                    className={`rounded-2xl p-3 leading-relaxed whitespace-pre-line shadow-sm max-w-[95%] ${
+                    className={`rounded-2xl p-3 leading-relaxed shadow-sm max-w-[96%] ${
                       msg.from === 'user'
-                        ? 'btn-grad text-white rounded-br-none'
-                        : 'card rounded-bl-none border'
+                        ? 'btn-grad keep-white text-white rounded-br-none whitespace-pre-line'
+                        : 'card rounded-bl-none border w-full'
                     }`}
                     style={
                       msg.from !== 'user'
                         ? { background: 'var(--ai-msg-bg)', borderColor: 'var(--ai-msg-border)', color: 'var(--ai-msg-text)' }
-                        : {}
+                        : { color: '#ffffff' }
                     }
                   >
-                    {msg.text}
+                    {msg.from === 'user' ? msg.text : <CopilotMarkdown content={msg.text} />}
                   </div>
                 </div>
               ))}

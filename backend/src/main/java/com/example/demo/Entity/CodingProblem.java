@@ -53,6 +53,12 @@ public class CodingProblem {
     private String testCasesJson;
 
     @Column(columnDefinition = "LONGTEXT")
+    private String hiddenTestCasesJson;
+
+    @Column(columnDefinition = "TEXT")
+    private String judgeMetaJson;
+
+    @Column(columnDefinition = "LONGTEXT")
     private String editorialJson;
 
     @Column(columnDefinition = "LONGTEXT")

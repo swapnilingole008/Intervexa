@@ -3,6 +3,7 @@ import { Send, Sparkles, MessageSquare, BarChart3, Lightbulb, Trash2 } from 'luc
 import Robot from '../assets/illustrations/Robot.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { api } from '../data/api.js'
+import CopilotMarkdown from './CopilotMarkdown.jsx'
 
 const iconMap = {
   MessageSquare,
@@ -59,7 +60,7 @@ export default function AIAssistant({ suggestions = [] }) {
   }
 
   return (
-    <section className="card card-hover flex h-full min-h-[460px] flex-col justify-between overflow-hidden p-4">
+    <section className="card card-hover flex h-[calc(100vh-140px)] max-h-[640px] min-h-[460px] flex-col overflow-hidden p-4">
       <div className="flex items-center justify-between border-b border-purple-500/10 pb-3">
         <div className="flex items-center gap-2">
           <span
@@ -92,7 +93,7 @@ export default function AIAssistant({ suggestions = [] }) {
         )}
       </div>
 
-      <div ref={chatScrollRef} className="my-2 flex flex-1 flex-col overflow-y-auto pr-1">
+      <div ref={chatScrollRef} className="my-2 flex min-h-0 flex-1 flex-col overflow-y-auto pr-1">
         {msgs.length === 0 ? (
           <div className="my-auto flex flex-col items-center text-center p-3">
             <Robot size={90} className="opacity-90" />
@@ -110,10 +111,10 @@ export default function AIAssistant({ suggestions = [] }) {
                 }`}
               >
                 <div
-                  className={`rounded-2xl px-3.5 py-2.5 shadow-sm leading-relaxed whitespace-pre-line border ${
+                  className={`rounded-2xl px-3.5 py-2.5 shadow-sm leading-relaxed border ${
                     m.from === 'me'
-                      ? 'btn-grad text-white rounded-br-none border-transparent'
-                      : 'rounded-bl-none'
+                      ? 'btn-grad keep-white text-white rounded-br-none border-transparent whitespace-pre-line'
+                      : 'rounded-bl-none w-full'
                   }`}
                   style={
                     m.from !== 'me'
@@ -122,10 +123,10 @@ export default function AIAssistant({ suggestions = [] }) {
                           borderColor: 'var(--ai-msg-border)',
                           color: 'var(--ai-msg-text)',
                         }
-                      : {}
+                      : { color: '#ffffff' }
                   }
                 >
-                  {m.t}
+                  {m.from === 'me' ? m.t : <CopilotMarkdown content={m.t} />}
                 </div>
                 {m.time && <span className="mt-1 text-[10px] text-slate-400 px-1">{m.time}</span>}
               </div>
