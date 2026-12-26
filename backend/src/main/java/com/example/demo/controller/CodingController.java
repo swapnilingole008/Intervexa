@@ -142,6 +142,22 @@ public class CodingController {
         String customPrompt = body.get("customPrompt") == null ? "" : String.valueOf(body.get("customPrompt"));
         int hintLevel = body.get("currentHintLevel") instanceof Number n ? n.intValue() : 1;
 
+        // For code-debug / review questions, execute the user's actual code against visible tests first
+        // so the AI debugger NEVER hallucinates fake "infinite loop" bugs on passing code!
+        String executionSummary = "";
+        boolean wantsDebugCheck = "debug".equalsIgnoreCase(action)
+                || (userCode != null && !userCode.isBlank() && customPrompt.toLowerCase(Locale.ROOT).matches(
+                        ".*\\b(my\\s+code|this\\s+code|in\\s+my|err|error|errors|bug|bugs|wrong|fix|issue|issues|mistake|fail|failing|not\\s+working|comment|commented|check\\s+code|review|debug|compile|syntax)\\b.*"
+                ));
+        if (wantsDebugCheck && userCode != null && !userCode.isBlank()) {
+            try {
+                Map<String, Object> runRes = codingService.runCode(user, problemId, language, userCode, null);
+                executionSummary = summarizeExecutionForAi(runRes);
+            } catch (Exception ignored) {
+                executionSummary = "";
+            }
+        }
+
         return aiService.answerCodingAssistant(
                 action,
                 problemId,
@@ -152,8 +168,41 @@ public class CodingController {
                 language,
                 userCode,
                 customPrompt,
-                hintLevel
+                hintLevel,
+                executionSummary
         );
+    }
+
+    @SuppressWarnings("unchecked")
+    private String summarizeExecutionForAi(Map<String, Object> runRes) {
+        if (runRes == null || runRes.isEmpty()) return "";
+        String status = String.valueOf(runRes.getOrDefault("status", "Unknown"));
+        String err = runRes.get("error") == null ? "" : String.valueOf(runRes.get("error")).trim();
+        Object resultsObj = runRes.get("results");
+        int passed = 0;
+        int total = 0;
+        String firstFail = "";
+        if (resultsObj instanceof List<?> list) {
+            total = list.size();
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> r) {
+                    boolean ok = Boolean.TRUE.equals(r.get("passed"));
+                    if (ok) {
+                        passed++;
+                    } else if (firstFail.isEmpty()) {
+                        firstFail = "Input=" + r.get("input") + " | Expected=" + r.get("expected") + " | Actual=" + r.get("actual");
+                    }
+                }
+            }
+        }
+        if ("Accepted".equalsIgnoreCase(status) || (total > 0 && passed == total && err.isEmpty())) {
+            return "PASSED:" + passed + "/" + total;
+        }
+        StringBuilder sb = new StringBuilder("FAILED status=").append(status);
+        if (total > 0) sb.append(" (").append(passed).append("/").append(total).append(" passed)");
+        if (!err.isEmpty()) sb.append(" | Error: ").append(err.length() > 400 ? err.substring(0, 400) : err);
+        if (!firstFail.isEmpty()) sb.append(" | First failing case: ").append(firstFail);
+        return sb.toString();
     }
 
     @GetMapping("/contests")

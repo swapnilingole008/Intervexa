@@ -55,6 +55,9 @@ public class InterviewSession {
     @Column(columnDefinition = "LONGTEXT")
     private String knowledgeProfileJson;
 
+    @Column(columnDefinition = "TEXT")
+    private String rollingSummary;
+
     private Double readinessScore;
 
     @Column(columnDefinition = "TEXT")

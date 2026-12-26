@@ -128,16 +128,16 @@ export default function TopNavbar({ onMenu, theme, setTheme }) {
       }}
     >
       {/* Left: Mobile hamburger menu & Working Search Bar */}
-      <div className="flex flex-1 items-center gap-3">
+      <div className="flex flex-1 min-w-0 items-center gap-2 sm:gap-3">
         <button
-          className="grid h-10 w-10 place-items-center rounded-xl border border-purple-500/20 bg-purple-500/10 text-slate-400 hover:text-purple-600 lg:hidden"
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-purple-500/20 bg-purple-500/10 text-slate-400 hover:text-purple-600 lg:hidden"
           onClick={onMenu}
           aria-label="Open menu"
         >
           <Menu size={20} />
         </button>
 
-        <div ref={sRef} className="relative w-full max-w-[440px]">
+        <div ref={sRef} className="relative flex-1 min-w-0 max-w-[440px]">
           <form onSubmit={handleSearchSubmit} className="relative w-full">
             <Search
               size={18}
@@ -171,7 +171,7 @@ export default function TopNavbar({ onMenu, theme, setTheme }) {
                 <X size={14} />
               </button>
             ) : (
-              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded border border-purple-500/20 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-purple-500">
+              <span className="pointer-events-none hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 rounded border border-purple-500/20 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-purple-500">
                 ⌘K
               </span>
             )}
@@ -179,7 +179,10 @@ export default function TopNavbar({ onMenu, theme, setTheme }) {
 
           {/* Live Search Dropdown */}
           {searchOpen && q.trim().length > 0 && (
-            <div className="card absolute left-0 right-0 z-50 mt-2 overflow-hidden rounded-2xl p-2 shadow-2xl backdrop-blur-2xl">
+            <div
+              className="card fixed sm:absolute left-3 right-3 sm:left-0 sm:right-0 top-[68px] sm:top-full z-50 sm:mt-2 overflow-hidden rounded-2xl p-2 shadow-2xl border"
+              style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}
+            >
               {searching ? (
                 <div className="p-3 text-center text-xs text-slate-400">Searching...</div>
               ) : problemMatches.length === 0 && pageMatches.length === 0 ? (
@@ -315,7 +318,10 @@ export default function TopNavbar({ onMenu, theme, setTheme }) {
           </button>
 
           {notifOpen && (
-            <div className="card absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl p-2 shadow-2xl backdrop-blur-2xl">
+            <div
+              className="card fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[68px] sm:top-full z-50 sm:mt-2 w-auto sm:w-80 max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl p-2 shadow-2xl border"
+              style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}
+            >
               <div className="flex items-center justify-between border-b border-purple-500/10 px-3 py-2">
                 <span className="text-xs font-bold text-white">Notifications</span>
                 {unreadCount > 0 && (
@@ -377,7 +383,10 @@ export default function TopNavbar({ onMenu, theme, setTheme }) {
           </button>
 
           {profOpen && (
-            <div className="card absolute right-0 z-50 mt-2 w-52 overflow-hidden rounded-2xl p-1.5 shadow-2xl backdrop-blur-2xl">
+            <div
+              className="card fixed sm:absolute right-3 sm:right-0 top-[68px] sm:top-full z-50 sm:mt-2 w-56 max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl p-1.5 shadow-2xl border"
+              style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}
+            >
               <div className="border-b border-purple-500/10 px-3 py-2">
                 <p className="text-xs font-bold text-white">{user?.name}</p>
                 <p className="truncate text-[10px] text-slate-400">{user?.email}</p>

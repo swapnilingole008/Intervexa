@@ -246,6 +246,7 @@ public class InterviewController {
         session.setDifficulty(diff);
         session.setCurrentDifficulty(diff);
         session.setKnowledgeProfileJson(adaptiveService.writeJson(knowledgeProfile));
+        session.setRollingSummary("Interview started for " + company + " (" + jobRole + "). Waiting for candidate introduction.");
         session.setMode(mode);
         session.setDurationMinutes(45);
         session.setTotalQuestions(1);
@@ -318,8 +319,9 @@ public class InterviewController {
         User user = authUserHelper.requireCurrentUser();
         InterviewSession session = requireOwnedSession(sessionId, user);
 
+        boolean skipIntro = Boolean.TRUE.equals(body.get("skipIntro"));
         String transcript = strOrDefault(body.get("transcript"), "").trim();
-        if (transcript.isEmpty()) {
+        if (!skipIntro && transcript.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Answer cannot be empty");
         }
         String answerMode = strOrDefault(body.get("answerMode"), "TEXT").toUpperCase(Locale.ROOT);
@@ -339,6 +341,71 @@ public class InterviewController {
                     .orElse(allQs.get(allQs.size() - 1));
         } else {
             currentQ = allQs.get(allQs.size() - 1);
+        }
+
+        // Graceful Skip Intro: do NOT save a dummy scored answer; seed rolling summary & jump to Q2!
+        if (skipIntro) {
+            Map<String, Object> knowledgeProfile = adaptiveService.parseKnowledgeProfile(session.getKnowledgeProfileJson());
+            DifficultyLevel curDiff = session.getCurrentDifficulty() != null ? session.getCurrentDifficulty() : session.getDifficulty();
+            String sessionMode = strOrDefault(session.getSessionMode(), "LEARNING");
+            String resumeRagContext = null;
+            Map<String, String> resumeFallback = null;
+            if (session.getResume() != null) {
+                resumeRagContext = resumeRagService.retrieveRelevantContext(
+                        session.getResume(),
+                        Objects.requireNonNullElse(session.getTechnologies(), "") + " project architecture",
+                        2
+                );
+                resumeFallback = resumeRagService.buildResumeFallbackOpener(session.getResume(), session.getInterviewType());
+            }
+            Map<String, Object> skipTurn = adaptiveService.buildSkipIntroResult(
+                    session.getCompany(),
+                    session.getJobRole(),
+                    session.getInterviewType(),
+                    session.getExperienceLevel(),
+                    sessionMode,
+                    curDiff,
+                    session.getTechnologies(),
+                    knowledgeProfile,
+                    resumeRagContext,
+                    resumeFallback
+            );
+            String newSummary = strOrDefault(skipTurn.get("rollingSummary"), session.getRollingSummary());
+            session.setRollingSummary(newSummary);
+            session.setKnowledgeProfileJson(adaptiveService.writeJson(knowledgeProfile));
+
+            int nextNum = allQs.stream().mapToInt(InterviewQuestion::getQuestionNumber).max().orElse(0) + 1;
+            InterviewQuestion nextQ = new InterviewQuestion();
+            nextQ.setSession(session);
+            nextQ.setQuestionNumber(nextNum);
+            nextQ.setQuestionText(strOrDefault(skipTurn.get("nextQuestion"), "Walk me through a technical project you are proud of."));
+            nextQ.setTopic(strOrDefault(skipTurn.get("nextTopic"), session.getInterviewType()));
+            nextQ.setQuestionType(strOrDefault(skipTurn.get("nextQuestionType"), "Technical"));
+            nextQ.setQuestionSource(strOrDefault(skipTurn.get("nextQuestionSource"), "AI_GENERATED_COMPANY_STYLE"));
+            nextQ.setExpectedConcepts(String.valueOf(skipTurn.getOrDefault("nextExpectedConcepts", "")));
+            nextQ.setDifficulty(curDiff);
+            nextQ = interviewQuestionRepository.save(nextQ);
+
+            session.setTotalQuestions(nextNum);
+            interviewSessionRepository.save(session);
+
+            Map<String, Object> skipRes = new LinkedHashMap<>();
+            skipRes.put("turnNumber", 0);
+            skipRes.put("maxTurns", maxTurns);
+            skipRes.put("offTopic", false);
+            skipRes.put("introSkipped", true);
+            skipRes.put("introRetryRequired", false);
+            skipRes.put("offTopicWarningCount", adaptiveService.getOffTopicWarningCount(knowledgeProfile));
+            skipRes.put("rollingSummary", newSummary);
+            skipRes.put("currentDifficulty", curDiff.name());
+            skipRes.put("knowledgeProfile", knowledgeProfile);
+            skipRes.put("evaluation", skipTurn.get("evaluation"));
+            skipRes.put("aiReply", skipTurn.get("aiReply"));
+            skipRes.put("explanationText", "");
+            skipRes.put("nextQuestion", toQuestionDto(nextQ, null));
+            skipRes.put("completed", false);
+            skipRes.put("source", skipTurn.get("source"));
+            return skipRes;
         }
 
         // Compact prior turns (last 2 only for 8GB RAM performance!)
@@ -399,7 +466,8 @@ public class InterviewController {
                 recentTurns,
                 answeredValidBefore + 1,
                 maxTurns,
-                resumeRagContext
+                resumeRagContext,
+                session.getRollingSummary()
         );
 
         @SuppressWarnings("unchecked")
@@ -441,7 +509,12 @@ public class InterviewController {
                 .build();
         answerEvaluationRepository.save(evalEntity);
 
-        // Persist updated adaptive state
+        // Persist updated adaptive state & replace old rolling summary in MySQL!
+        boolean introRetryRequired = Boolean.TRUE.equals(turn.get("introRetryRequired"));
+        String updatedRollingSummary = String.valueOf(turn.getOrDefault("rollingSummary", "")).trim();
+        if (!offTopic && !introRetryRequired && !updatedRollingSummary.isEmpty()) {
+            session.setRollingSummary(updatedRollingSummary);
+        }
         session.setKnowledgeProfileJson(adaptiveService.writeJson(knowledgeProfile));
         session.setCurrentDifficulty(nextDiff);
         interviewSessionRepository.save(session);
@@ -480,6 +553,9 @@ public class InterviewController {
         res.put("turnNumber", newTurnCount);
         res.put("maxTurns", maxTurns);
         res.put("offTopic", offTopic);
+        res.put("introRetryRequired", introRetryRequired);
+        res.put("offTopicWarningCount", adaptiveService.getOffTopicWarningCount(knowledgeProfile));
+        res.put("rollingSummary", Objects.requireNonNullElse(session.getRollingSummary(), ""));
         res.put("currentDifficulty", nextDiff.name());
         res.put("knowledgeProfile", knowledgeProfile);
         res.put("evaluation", evalMap);
@@ -652,7 +728,7 @@ public class InterviewController {
         double readinessPct = toDouble(readiness.get("readinessPercentage"), overallAvg);
 
         Map<String, Object> aiSummary = aiService.generateInterviewReport(
-                session.getTopic(), session.getDifficulty().name(), overallAvg, qaSummaries
+                session.getTopic(), session.getDifficulty().name(), overallAvg, qaSummaries, session.getRollingSummary()
         );
 
         session.setStatus(SessionStatus.COMPLETED);
@@ -707,6 +783,8 @@ public class InterviewController {
         res.put("status", session.getStatus().name());
         res.put("durationMinutes", session.getDurationMinutes() != null ? session.getDurationMinutes() : 45);
         res.put("knowledgeProfile", knowledgeProfile);
+        res.put("rollingSummary", Objects.requireNonNullElse(session.getRollingSummary(), ""));
+        res.put("offTopicWarningCount", adaptiveService.getOffTopicWarningCount(knowledgeProfile));
         res.put("questions", questions);
         if (reportDto != null) res.put("report", reportDto);
         return res;

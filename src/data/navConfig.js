@@ -8,3 +8,4 @@ export const navMain = [
   { label: 'Interview History', to: '/interview-history', icon: 'CalendarDays' },
   { label: 'My Profile', to: '/my-profile', icon: 'User' },
 ]
+

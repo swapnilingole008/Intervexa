@@ -87,8 +87,8 @@ export default function AccountSettings() {
     e.preventDefault()
     setPwdError('')
     setPwdSuccess('')
-    if (newPassword.length < 6) {
-      setPwdError('New password must be at least 6 characters.')
+    if (!/^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{6,}$/.test(newPassword)) {
+      setPwdError('Password must be at least 6 characters with 1 uppercase letter, 1 number, and 1 special symbol (e.g., Abc@123).')
       return
     }
     if (newPassword !== confirmPassword) {
@@ -207,7 +207,7 @@ export default function AccountSettings() {
               onClick={() => updateSetting('voiceAutoRead', !settings.voiceAutoRead)}
               className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${settings.voiceAutoRead ? 'bg-purple-600' : 'bg-slate-600'}`}
             >
-              <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${settings.voiceAutoRead ? 'translate-x-5' : 'translate-x-0.5'}`} />
+              <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${settings.voiceAutoRead ? 'translate-x-5' : 'translate-x-0'}`} />
             </button>
           </div>
 
@@ -227,7 +227,7 @@ export default function AccountSettings() {
               onClick={() => updateSetting('showReferenceTranscript', !settings.showReferenceTranscript)}
               className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${settings.showReferenceTranscript ? 'bg-purple-600' : 'bg-slate-600'}`}
             >
-              <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${settings.showReferenceTranscript ? 'translate-x-5' : 'translate-x-0.5'}`} />
+              <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${settings.showReferenceTranscript ? 'translate-x-5' : 'translate-x-0'}`} />
             </button>
           </div>
 
@@ -247,7 +247,7 @@ export default function AccountSettings() {
               onClick={() => updateSetting('emailAlerts', !settings.emailAlerts)}
               className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${settings.emailAlerts ? 'bg-purple-600' : 'bg-slate-600'}`}
             >
-              <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${settings.emailAlerts ? 'translate-x-5' : 'translate-x-0.5'}`} />
+              <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${settings.emailAlerts ? 'translate-x-5' : 'translate-x-0'}`} />
             </button>
           </div>
         </div>
@@ -285,8 +285,8 @@ export default function AccountSettings() {
 
         {/* Step 1: Verify Current Password */}
         {!currentVerified ? (
-          <form onSubmit={handleVerifyCurrent} className="space-y-3 max-w-md">
-            <div>
+          <form onSubmit={handleVerifyCurrent} className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div className="flex-1 min-w-0">
               <label className="block text-xs font-semibold text-slate-300 mb-1">
                 Current Password
               </label>
@@ -312,7 +312,7 @@ export default function AccountSettings() {
             <button
               type="submit"
               disabled={verifying || !currentPassword.trim()}
-              className="btn-grad keep-white inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold disabled:opacity-50"
+              className="btn-grad keep-white inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl px-5 py-2.5 text-xs font-bold shrink-0 disabled:opacity-50"
               style={{ color: '#ffffff' }}
             >
               {verifying && <Loader2 size={14} className="animate-spin" />}
@@ -321,49 +321,51 @@ export default function AccountSettings() {
           </form>
         ) : (
           /* Step 2: Unlocked ONLY after current password matched! */
-          <form onSubmit={handleChangePassword} className="space-y-3.5 max-w-md">
+          <form onSubmit={handleChangePassword} className="space-y-4">
             <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-400">
-              <CheckCircle2 size={14} />
+              <CheckCircle2 size={14} className="shrink-0" />
               <span>Current password verified. You can now set a new password.</span>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                New Password
-              </label>
-              <div className="relative">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  New Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNew ? 'text' : 'password'}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Min 6 chars, A-Z, 0-9, symbol"
+                    className="w-full rounded-xl border px-3.5 py-2.5 pr-10 text-xs outline-none focus:border-purple-400"
+                    style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--input-text)' }}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNew((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  >
+                    {showNew ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Confirm New Password
+                </label>
                 <input
                   type={showNew ? 'text' : 'password'}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="At least 6 characters"
-                  className="w-full rounded-xl border px-3.5 py-2.5 pr-10 text-xs outline-none focus:border-purple-400"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your new password"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none focus:border-purple-400"
                   style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--input-text)' }}
                   required
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowNew((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                >
-                  {showNew ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
               </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Confirm New Password
-              </label>
-              <input
-                type={showNew ? 'text' : 'password'}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter your new password"
-                className="w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none focus:border-purple-400"
-                style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--input-text)' }}
-                required
-              />
             </div>
 
             <div className="flex items-center gap-2.5 pt-1">

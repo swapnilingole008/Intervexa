@@ -52,7 +52,7 @@ public class ProfileController {
         boolean ok = profileService.verifyCurrentPassword(user, currentPassword);
         if (!ok) {
             throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.UNAUTHORIZED,
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
                     "Current password is incorrect. Please try again."
             );
         }

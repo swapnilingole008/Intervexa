@@ -980,10 +980,11 @@ export default function Profile() {
         </div>
       </div>
 
-      {/* EDIT PROFILE MODAL */}
+      {/* EDIT PROFILE MODAL (Portaled for full-screen blur!) */}
       {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="card w-full max-w-xl overflow-hidden rounded-3xl p-6 shadow-2xl">
+        createPortal(
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
+          <div className="card w-full max-w-xl overflow-hidden rounded-3xl p-6 shadow-2xl" style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}>
             <div className="flex items-center justify-between border-b border-purple-500/15 pb-4">
               <div className="flex items-center gap-2">
                 <Edit3 size={18} className="text-purple-400" />
@@ -1140,7 +1141,9 @@ export default function Profile() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
+        )
       )}
     </div>
   )

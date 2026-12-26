@@ -17,10 +17,11 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Lightweight HTTP client for local Ollama inference (default: qwen3:1.7b).
- * Tuned for small models on 8 GB RAM:
+ * Lightweight HTTP client for local Ollama inference (default: qwen3:4b).
+ * Tuned for Qwen3 4B reasoning quality & low latency:
+ *  - Configurable num_ctx (default 4096) & num_predict (up to 1024)
+ *  - Sharp low-temperature support (down to 0.25) for precise JSON evaluation
  *  - Anti-repetition sampling (repeat_penalty, repeat_last_n, top_p, top_k)
- *  - Capped num_predict & num_ctx
  *  - At most ONE retry with a shorter prompt and stronger repetition penalty
  *  - Defensive Qwen3 <think> stripping & balanced JSON object extraction
  *  - Privacy-safe debug logging (never logs raw user answers, resumes, or credentials)
@@ -32,6 +33,10 @@ public class OllamaClientService {
     private static final Pattern THINK_BLOCK = Pattern.compile("<think>.*?</think>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
     private static final Pattern CODE_FENCE = Pattern.compile("```(?:json)?", Pattern.CASE_INSENSITIVE);
     private static final Pattern MULTI_NEWLINE = Pattern.compile("\\n{3,}");
+    private static final Pattern REASONING_MONOLOGUE_START = Pattern.compile(
+            "^\\s*(?:okay|alright|wait|hmm|let me|first,\\s+i\\s+need|we are (?:given|to|asked)|the user(?:'s| wants| is asking)|looking at the instructions)",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -40,7 +45,9 @@ public class OllamaClientService {
     private final Duration timeout;
     private final String keepAlive;
     private final boolean think;
+    private final boolean chatThink;
     private final int defaultMaxTokens;
+    private final int defaultNumCtx;
     private final double defaultTopP;
     private final int defaultTopK;
     private final double defaultRepeatPenalty;
@@ -49,14 +56,16 @@ public class OllamaClientService {
     public OllamaClientService(
             ObjectMapper objectMapper,
             @Value("${app.ai.ollama.base-url:http://localhost:11434}") String baseUrl,
-            @Value("${app.ai.ollama.model:qwen3:1.7b}") String model,
-            @Value("${app.ai.ollama.timeout-seconds:90}") long timeoutSeconds,
+            @Value("${app.ai.ollama.model:qwen3:4b}") String model,
+            @Value("${app.ai.ollama.timeout-seconds:120}") long timeoutSeconds,
             @Value("${app.ai.ollama.keep-alive:10m}") String keepAlive,
             @Value("${app.ai.ollama.think:false}") boolean think,
-            @Value("${app.ai.ollama.max-tokens:512}") int defaultMaxTokens,
+            @Value("${app.ai.ollama.chat-think:false}") boolean chatThink,
+            @Value("${app.ai.ollama.max-tokens:768}") int defaultMaxTokens,
+            @Value("${app.ai.ollama.num-ctx:4096}") int defaultNumCtx,
             @Value("${app.ai.ollama.top-p:0.9}") double defaultTopP,
             @Value("${app.ai.ollama.top-k:40}") int defaultTopK,
-            @Value("${app.ai.ollama.repeat-penalty:1.18}") double defaultRepeatPenalty,
+            @Value("${app.ai.ollama.repeat-penalty:1.12}") double defaultRepeatPenalty,
             @Value("${app.ai.ollama.repeat-last-n:128}") int defaultRepeatLastN
     ) {
         this.objectMapper = objectMapper;
@@ -65,7 +74,9 @@ public class OllamaClientService {
         this.timeout = Duration.ofSeconds(Math.max(10, timeoutSeconds));
         this.keepAlive = keepAlive;
         this.think = think;
-        this.defaultMaxTokens = Math.max(128, Math.min(defaultMaxTokens, 768));
+        this.chatThink = chatThink;
+        this.defaultMaxTokens = Math.max(128, Math.min(defaultMaxTokens, 1024));
+        this.defaultNumCtx = Math.max(1024, Math.min(defaultNumCtx, 8192));
         this.defaultTopP = clamp(defaultTopP, 0.5, 0.98);
         this.defaultTopK = Math.max(10, Math.min(defaultTopK, 100));
         this.defaultRepeatPenalty = clamp(defaultRepeatPenalty, 1.05, 1.35);
@@ -101,8 +112,11 @@ public class OllamaClientService {
      * Calls Ollama /api/chat with anti-repetition sampling and at most ONE shorter-prompt retry.
      */
     public String chat(String systemPrompt, String userPrompt, boolean jsonFormat, double temperature, int numPredict) {
-        double safeTemp = clamp(temperature, 0.4, 0.9);
-        int safePredict = Math.max(96, Math.min(numPredict, defaultMaxTokens));
+        boolean useThinking = !jsonFormat && (chatThink || think);
+        double safeTemp = clamp(temperature, 0.25, 0.9);
+        int safePredict = useThinking
+                ? Math.max(1400, Math.min(Math.max(numPredict, 1800), 2048))
+                : Math.max(96, Math.min(numPredict, defaultMaxTokens));
 
         try {
             String out = invokeOnce(systemPrompt, userPrompt, jsonFormat, safeTemp, defaultTopP, defaultRepeatPenalty, safePredict, 1);
@@ -118,12 +132,12 @@ public class OllamaClientService {
                     model, jsonFormat, firstErr.getMessage());
         }
 
-        // Single retry with shorter prompt, stronger anti-repetition, and smaller token cap
-        String shortSys = shortenPrompt(systemPrompt, 420) + " Be concise. Do not repeat words or sentences.";
-        String shortUser = shortenPrompt(userPrompt, 900);
-        int retryPredict = Math.min(safePredict, 384);
-        double retryTemp = clamp(safeTemp + 0.15, 0.55, 0.85);
-        double retryPenalty = clamp(defaultRepeatPenalty + 0.04, 1.18, 1.25);
+        // Single retry with shorter prompt, stronger anti-repetition, and safe token cap
+        String shortSys = shortenPrompt(systemPrompt, 600) + " Be concise. Do not repeat words or sentences.";
+        String shortUser = shortenPrompt(userPrompt, 1200);
+        int retryPredict = useThinking ? 1800 : Math.min(safePredict, 512);
+        double retryTemp = clamp(safeTemp + 0.12, 0.35, 0.85);
+        double retryPenalty = clamp(defaultRepeatPenalty + 0.04, 1.14, 1.25);
 
         try {
             String retryOut = invokeOnce(shortSys, shortUser, jsonFormat, retryTemp, 0.92, retryPenalty, retryPredict, 2);
@@ -143,7 +157,7 @@ public class OllamaClientService {
      * Retries once with a shorter prompt if parsing fails or repeat limit is hit.
      */
     public Map<String, Object> chatJson(String systemPrompt, String userPrompt, double temperature, int numPredict) {
-        double safeTemp = clamp(temperature, 0.4, 0.85);
+        double safeTemp = clamp(temperature, 0.25, 0.85);
         int safePredict = Math.max(128, Math.min(numPredict, defaultMaxTokens));
 
         String raw1 = null;
@@ -156,11 +170,11 @@ public class OllamaClientService {
         }
 
         // Exactly ONE retry with shorter prompt & stronger repetition penalty
-        String shortSys = shortenPrompt(systemPrompt, 420) + " Return one compact valid JSON object only. No repetition.";
-        String shortUser = shortenPrompt(userPrompt, 900);
-        int retryPredict = Math.min(safePredict, 384);
-        double retryTemp = clamp(safeTemp + 0.15, 0.55, 0.82);
-        double retryPenalty = clamp(defaultRepeatPenalty + 0.04, 1.18, 1.25);
+        String shortSys = shortenPrompt(systemPrompt, 600) + " Return one compact valid JSON object only. No repetition.";
+        String shortUser = shortenPrompt(userPrompt, 1200);
+        int retryPredict = Math.min(safePredict, 512);
+        double retryTemp = clamp(safeTemp + 0.12, 0.35, 0.82);
+        double retryPenalty = clamp(defaultRepeatPenalty + 0.04, 1.14, 1.25);
 
         String raw2 = null;
         try {
@@ -198,13 +212,17 @@ public class OllamaClientService {
         options.put("repeat_penalty", round2(repeatPenalty));
         options.put("repeat_last_n", defaultRepeatLastN);
         options.put("num_predict", numPredict);
-        options.put("num_ctx", 2048); // Tuned for 8 GB RAM + Intel integrated graphics
+        options.put("num_ctx", defaultNumCtx); // Configurable context window for Qwen3 4B
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", model);
         payload.put("messages", messages);
         payload.put("stream", false);
-        payload.put("think", think);
+        // Use Ollama native thinking separation for non-JSON chat replies (qwen3:4b routes reasoning to message.thinking)
+        // so message.content stays 100% pure ChatGPT/Claude-style formatted text with zero monologue leak!
+        // Keep JSON interview turns on think=false for fast live voice latency.
+        boolean effectiveThink = !jsonFormat && (chatThink || think);
+        payload.put("think", effectiveThink);
         payload.put("keep_alive", keepAlive);
         payload.put("options", options);
         if (jsonFormat) {
@@ -288,7 +306,34 @@ public class OllamaClientService {
             cleaned = cleaned.substring(closeIdx + "</think>".length()).trim();
         }
         cleaned = MULTI_NEWLINE.matcher(cleaned).replaceAll("\n\n").trim();
-        return jsonFormat ? cleaned : collapseRepeatedLines(cleaned);
+        if (jsonFormat) return cleaned;
+        String collapsed = collapseRepeatedLines(cleaned);
+        return stripLeakedReasoning(collapsed);
+    }
+
+    /**
+     * Safety net for thinking-capable models (e.g., Qwen3 4B 2507):
+     * if raw chain-of-thought leaks into content without a closing </think> tag,
+     * discard the monologue cleanly instead of showing it to the user.
+     */
+    private String stripLeakedReasoning(String text) {
+        if (text == null || text.isBlank()) return "";
+        if (!REASONING_MONOLOGUE_START.matcher(text).find()) {
+            return text;
+        }
+        // Check if an explicit final warning line exists
+        int warnIdx = text.indexOf("⚠️");
+        if (warnIdx >= 0) {
+            return text.substring(warnIdx).trim();
+        }
+        // Check if a clean markdown answer heading follows the reasoning monologue
+        int headingIdx = text.indexOf("\n#");
+        if (headingIdx >= 0 && headingIdx < text.length() - 20) {
+            return text.substring(headingIdx).trim();
+        }
+        // Otherwise signal blank so OllamaClientService retries / caller uses clean fallback
+        log.warn("Suppressed unclosed Qwen3 reasoning monologue from chat response (len={}).", text.length());
+        return "";
     }
 
     private String extractFirstBalancedJsonObject(String raw) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Send, Sparkles, MessageSquare, BarChart3, Lightbulb, Trash2 } from 'lucide-react'
+import { Send, Sparkles, MessageSquare, BarChart3, Lightbulb, Trash2, X } from 'lucide-react'
 import Robot from '../assets/illustrations/Robot.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { api } from '../data/api.js'
@@ -11,7 +11,7 @@ const iconMap = {
   Lightbulb,
 }
 
-export default function AIAssistant({ suggestions = [] }) {
+export default function AIAssistant({ suggestions = [], floating = false, onClose }) {
   const { user } = useAuth()
   const firstName = user?.first || user?.name?.split(' ')[0] || 'there'
 
@@ -60,7 +60,14 @@ export default function AIAssistant({ suggestions = [] }) {
   }
 
   return (
-    <section className="card card-hover flex h-[calc(100vh-140px)] max-h-[640px] min-h-[460px] flex-col overflow-hidden p-4">
+    <section
+      className={`card flex flex-col overflow-hidden p-4 ${
+        floating
+          ? 'h-[65dvh] max-h-[560px] min-h-[380px] rounded-3xl border shadow-2xl'
+          : 'card-hover h-full max-h-[760px] min-h-[520px]'
+      }`}
+      style={floating ? { backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' } : {}}
+    >
       <div className="flex items-center justify-between border-b border-purple-500/10 pb-3">
         <div className="flex items-center gap-2">
           <span
@@ -82,15 +89,27 @@ export default function AIAssistant({ suggestions = [] }) {
           </div>
         </div>
 
-        {msgs.length > 0 && (
-          <button
-            onClick={() => setMsgs([])}
-            title="Clear Chat"
-            className="text-slate-400 hover:text-rose-400 transition-colors p-1"
-          >
-            <Trash2 size={15} />
-          </button>
-        )}
+        <div className="flex items-center gap-1">
+          {msgs.length > 0 && (
+            <button
+              onClick={() => setMsgs([])}
+              title="Clear Chat"
+              className="text-slate-400 hover:text-rose-400 transition-colors p-1"
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close Assistant"
+              className="text-slate-400 hover:text-white transition-colors p-1"
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
       </div>
 
       <div ref={chatScrollRef} className="my-2 flex min-h-0 flex-1 flex-col overflow-y-auto pr-1">

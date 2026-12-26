@@ -56,6 +56,7 @@ export default function InterviewSetup() {
   const [company, setCompany] = useState('Google')
   const [sessionMode, setSessionMode] = useState('LEARNING')
   const [jobRole, setJobRole] = useState('Software Engineer')
+  const [roleDropdownOpen, setRoleDropdownOpen] = useState(false)
   const [selectedTechs, setSelectedTechs] = useState(['Java', 'OOP', 'Arrays', 'Linked Lists', 'HashMap'])
   const [techDropdownOpen, setTechDropdownOpen] = useState(false)
   const [techSearch, setTechSearch] = useState('')
@@ -306,7 +307,7 @@ export default function InterviewSetup() {
       </div>
 
       {/* Target Role & Technologies (Full-width rich IT Dropdowns — Assessment Mode removed!) */}
-      <section className="card card-hover p-5 space-y-4">
+      <section className="card relative z-[60] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-base font-bold text-white">
             <Briefcase size={18} className="text-purple-500" />
@@ -317,28 +318,59 @@ export default function InterviewSetup() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Job Role Dropdown */}
-          <div className="space-y-1.5 lg:col-span-5">
-            <label className="text-[11px] font-semibold text-slate-400">Target IT Job Role</label>
-            <div className="relative">
-              <select
-                value={jobRole}
-                onChange={(e) => setJobRole(e.target.value)}
-                className="w-full appearance-none rounded-xl border px-3.5 py-2.5 pr-9 text-xs font-semibold outline-none focus:border-purple-400 cursor-pointer"
-                style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--input-text)' }}
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+          {/* Job Role Custom Dropdown (clamped inside viewport on mobile, tablet & desktop!) */}
+          <div className="space-y-1.5 lg:col-span-5 relative">
+            <label className="flex h-5 items-center text-[11px] font-semibold text-slate-400">
+              Target IT Job Role
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setRoleDropdownOpen((v) => !v)
+                setTechDropdownOpen(false)
+              }}
+              className="flex h-[42px] w-full items-center justify-between gap-2 rounded-xl border px-3.5 text-left text-xs font-semibold outline-none focus:border-purple-400"
+              style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--input-text)' }}
+            >
+              <span className="truncate">{jobRole}</span>
+              <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${roleDropdownOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {roleDropdownOpen && (
+              <div
+                className="absolute left-0 right-0 z-[75] mt-1.5 max-h-56 overflow-y-auto rounded-2xl border p-1.5 shadow-[0_20px_50px_rgba(15,23,42,0.28)] space-y-0.5"
+                style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}
               >
-                {IT_JOB_ROLES.map((r) => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
-              </select>
-              <ChevronDown size={15} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            </div>
+                {IT_JOB_ROLES.map((r) => {
+                  const selected = r === jobRole
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => {
+                        setJobRole(r)
+                        setRoleDropdownOpen(false)
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                        selected
+                          ? 'bg-purple-600 text-white keep-white'
+                          : 'hover:bg-purple-500/10'
+                      }`}
+                      style={selected ? { color: '#ffffff' } : { color: 'var(--text-main)' }}
+                    >
+                      <span className="truncate">{r}</span>
+                      {selected && <span className="text-[10px]">✓</span>}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
 
           {/* Searchable Multi-Select IT Technologies Dropdown */}
           <div className="space-y-1.5 lg:col-span-7 relative">
-            <label className="flex items-center justify-between text-[11px] font-semibold text-slate-400">
+            <label className="flex h-5 items-center justify-between text-[11px] font-semibold text-slate-400">
               <span className="flex items-center gap-1">
                 <Code2 size={12} />
                 <span>Technologies &amp; Skills ({selectedTechs.length} selected)</span>
@@ -356,8 +388,11 @@ export default function InterviewSetup() {
 
             <button
               type="button"
-              onClick={() => setTechDropdownOpen((v) => !v)}
-              className="flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs outline-none focus:border-purple-400"
+              onClick={() => {
+                setTechDropdownOpen((v) => !v)
+                setRoleDropdownOpen(false)
+              }}
+              className="flex h-[42px] w-full items-center justify-between gap-2 rounded-xl border px-3.5 text-left text-xs outline-none focus:border-purple-400"
               style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--input-text)' }}
             >
               <span className="truncate">
@@ -370,8 +405,8 @@ export default function InterviewSetup() {
 
             {techDropdownOpen && (
               <div
-                className="absolute left-0 right-0 z-30 mt-1.5 rounded-2xl border p-3 shadow-2xl space-y-2.5"
-                style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+                className="absolute left-0 right-0 z-[70] mt-1.5 rounded-2xl border p-3.5 shadow-[0_20px_50px_rgba(15,23,42,0.28)] space-y-2.5"
+                style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}
               >
                 <div className="flex items-center gap-2">
                   <input
@@ -456,7 +491,7 @@ export default function InterviewSetup() {
         )}
       </section>
 
-      <section className="card card-hover relative flex flex-col justify-between gap-5 p-5 lg:flex-row lg:items-center">
+      <section className="card relative z-10 flex flex-col justify-between gap-5 p-5 lg:flex-row lg:items-center">
         <div className="flex-1">
           <CompanySelector value={company} onChange={setCompany} />
         </div>

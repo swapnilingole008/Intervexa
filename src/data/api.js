@@ -21,10 +21,6 @@ const req = async (path, opts = {}) => {
     headers,
   })
 
-  if (res.status === 401) {
-    setAuthToken(null)
-  }
-
   if (!res.ok) {
     let message = `Request failed with status ${res.status}`
     let errData = {}
@@ -33,6 +29,10 @@ const req = async (path, opts = {}) => {
       message = errData.message || errData.error || message
     } catch {
       // ignore non-JSON body
+    }
+    // Only clear JWT on genuine expired/missing session 401s — NOT on wrong current password or wrong OTP!
+    if (res.status === 401 && /authentication required|invalid.*token|expired.*token/i.test(message)) {
+      setAuthToken(null)
     }
     const err = new Error(message)
     err.status = res.status
@@ -57,6 +57,8 @@ export const api = {
   sendLoginOtp: (payload) => req('/auth/login-otp/send', { method: 'POST', body: JSON.stringify(payload) }),
   verifyLoginOtp: (payload) => req('/auth/login-otp/verify', { method: 'POST', body: JSON.stringify(payload) }),
   forgotPassword: (payload) => req('/auth/forgot-password', { method: 'POST', body: JSON.stringify(payload) }),
+  sendForgotPasswordOtp: (email) => req('/auth/forgot-password/send-otp', { method: 'POST', body: JSON.stringify({ email }) }),
+  resetPasswordWithOtp: (payload) => req('/auth/forgot-password/reset', { method: 'POST', body: JSON.stringify(payload) }),
   signout: () => req('/auth/signout', { method: 'POST' }),
   me: () => req('/auth/me'),
 

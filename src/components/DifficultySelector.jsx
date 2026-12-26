@@ -84,8 +84,8 @@ export default function DifficultySelector({ value, onChange }) {
 
                 {/* Selection Checkmark */}
                 {isSelected && (
-                  <span className="absolute -top-1.5 -right-1.5 grid h-5 w-5 place-items-center rounded-full bg-white text-purple-700 shadow-md">
-                    <Check size={12} strokeWidth={3} />
+                  <span className="absolute -top-1.5 -right-1.5 grid h-5 w-5 place-items-center rounded-full bg-white shadow-md">
+                    <Check size={12} strokeWidth={3} style={{ color: '#6d28d9' }} />
                   </span>
                 )}
               </button>

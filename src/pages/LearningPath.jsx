@@ -17,6 +17,7 @@ import {
   GraduationCap,
 } from 'lucide-react'
 import { api } from '../data/api.js'
+import ModalPortal from '../components/ModalPortal.jsx'
 
 export default function LearningPath() {
   const [data, setData] = useState(null)
@@ -149,12 +150,12 @@ export default function LearningPath() {
             </p>
           </div>
 
-          <div className="flex items-center gap-4">
-            <div className="text-right">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 min-w-0">
+            <div className="sm:text-right min-w-0">
               <span className="text-xs font-bold text-white block">
                 {data?.clearedProblems ?? 0} of {data?.totalProblems ?? 9} Core Problems Cleared
               </span>
-              <div className="mt-1.5 h-2 w-36 overflow-hidden rounded-full bg-purple-500/15">
+              <div className="mt-1.5 h-2 w-full sm:w-36 overflow-hidden rounded-full bg-purple-500/15">
                 <div
                   className="h-full rounded-full bg-purple-600 transition-all"
                   style={{ width: `${data?.completionPct ?? 0}%` }}
@@ -163,7 +164,8 @@ export default function LearningPath() {
             </div>
             <Link
               to="/coding-practice/problem/11"
-              className="btn-grad flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-md shrink-0"
+              className="btn-grad keep-white inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-md whitespace-nowrap w-full sm:w-auto"
+              style={{ color: '#ffffff' }}
             >
               <Play size={14} />
               <span>Resume Active Problem</span>
@@ -326,12 +328,13 @@ export default function LearningPath() {
         </div>
       </div>
 
-      {/* 4. Pattern Cheatsheet Modal */}
+      {/* 4. Pattern Cheatsheet Modal (Portaled for 100% full-screen blur!) */}
       {activeCheatsheet && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md animate-fade-in">
           <div
             className="w-full max-w-lg rounded-3xl border p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
-            style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+            style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}
           >
             <div className="flex items-start justify-between">
               <div>
@@ -387,6 +390,7 @@ export default function LearningPath() {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   )

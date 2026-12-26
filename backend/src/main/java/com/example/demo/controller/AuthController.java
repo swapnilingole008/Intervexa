@@ -64,6 +64,25 @@ public class AuthController {
         this.authUserHelper = authUserHelper;
     }
 
+    private static final java.util.regex.Pattern STRICT_EMAIL_PATTERN = java.util.regex.Pattern.compile(
+            "^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]{0,62}[a-zA-Z0-9])?@[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)*\\.[a-zA-Z]{2,}$"
+    );
+    private static final java.util.regex.Pattern STRICT_NAME_PATTERN = java.util.regex.Pattern.compile(
+            "^[a-zA-Z][a-zA-Z\\s.'-]{1,60}$"
+    );
+    private static final java.util.regex.Pattern VALID_TEXT_FIELD_PATTERN = java.util.regex.Pattern.compile(
+            "^[a-zA-Z0-9\\s.,'&()/-]{2,100}$"
+    );
+    private static final java.util.regex.Pattern STRONG_PASSWORD_PATTERN = java.util.regex.Pattern.compile(
+            "^(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z0-9]).{6,}$"
+    );
+    private static final String STRONG_PASSWORD_MSG =
+            "Password must be at least 6 characters and include at least 1 uppercase letter, 1 number, and 1 special symbol (e.g., Abc@123).";
+
+    private boolean hasAtLeastTwoLetters(String s) {
+        return s != null && s.replaceAll("[^a-zA-Z]", "").length() >= 2;
+    }
+
     @PostMapping("/signup")
     @Transactional
     public ResponseEntity<Map<String, Object>> signup(@RequestBody Map<String, String> body) {
@@ -73,24 +92,32 @@ public class AuthController {
         String branch = body.getOrDefault("branch", "Computer Science").trim();
         String college = body.getOrDefault("college", "").trim();
 
-        if (!name.matches("^[a-zA-Z ]+$")) {
+        if (!STRICT_NAME_PATTERN.matcher(name).matches() || !hasAtLeastTwoLetters(name)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Full name should contain only letters and spaces"
+                    "Please enter a valid full name using letters only (e.g., Alex Johnson)."
             );
         }
-
-        if (name.trim().length() < 2) {
+        if (!STRICT_EMAIL_PATTERN.matcher(email).matches()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Full name must be at least 2 characters"
+                    "Please enter a valid email address (e.g., name@gmail.com)."
             );
         }
-        if (email.isEmpty() || !email.contains("@")) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Valid email address is required");
+        if (!branch.isEmpty() && (!VALID_TEXT_FIELD_PATTERN.matcher(branch).matches() || !hasAtLeastTwoLetters(branch))) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Please enter a valid branch / specialization (at least 2 letters, no invalid symbols)."
+            );
         }
-        if (password.length() < 6) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least 6 characters");
+        if (!college.isEmpty() && (!VALID_TEXT_FIELD_PATTERN.matcher(college).matches() || !hasAtLeastTwoLetters(college))) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Please enter a valid college / organization name (at least 2 letters, no invalid symbols)."
+            );
+        }
+        if (!STRONG_PASSWORD_PATTERN.matcher(password).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, STRONG_PASSWORD_MSG);
         }
 
         Optional<User> existingOpt = userRepository.findByEmail(email);
@@ -259,6 +286,64 @@ public class AuthController {
         ));
     }
 
+    @PostMapping("/forgot-password/send-otp")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> sendForgotPasswordOtp(@RequestBody Map<String, String> body) {
+        String email = body.getOrDefault("email", "").trim().toLowerCase();
+        if (!STRICT_EMAIL_PATTERN.matcher(email).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter a valid email address.");
+        }
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "No account found with that email address."
+                ));
+        emailService.generateAndSendOtp(email, user.getName(), "RESET");
+        return ResponseEntity.ok(Map.of(
+                "sent", true,
+                "email", email,
+                "message", "A 6-digit password reset OTP has been sent to " + email + "."
+        ));
+    }
+
+    @PostMapping("/forgot-password/reset")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> resetPasswordWithOtp(@RequestBody Map<String, String> body) {
+        String email = body.getOrDefault("email", "").trim().toLowerCase();
+        String otp = body.getOrDefault("otp", "").trim();
+        String newPassword = body.getOrDefault("newPassword", "");
+        String confirmPassword = body.getOrDefault("confirmPassword", "");
+
+        if (!STRICT_EMAIL_PATTERN.matcher(email).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter a valid email address.");
+        }
+        if (!otp.matches("^\\d{6}$")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter the valid 6-digit OTP sent to your email.");
+        }
+        if (!STRONG_PASSWORD_PATTERN.matcher(newPassword).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, STRONG_PASSWORD_MSG);
+        }
+        if (!newPassword.equals(confirmPassword)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "New password and confirm password do not match.");
+        }
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "No account found with that email address."
+                ));
+
+        emailService.verifyOtp(email, "RESET", otp);
+
+        user.setPasswordHash(cryptoService.hashPassword(newPassword));
+        userRepository.save(user);
+
+        return ResponseEntity.ok(Map.of(
+                "updated", true,
+                "message", "Password reset successfully! You can now sign in with your new password."
+        ));
+    }
+
     @PostMapping("/forgot-password")
     @Transactional
     public ResponseEntity<Map<String, Object>> forgotPassword(@RequestBody Map<String, String> body) {
@@ -273,8 +358,8 @@ public class AuthController {
         if (currentPassword.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is required.");
         }
-        if (newPassword.length() < 6) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "New password must be at least 6 characters.");
+        if (!STRONG_PASSWORD_PATTERN.matcher(newPassword).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, STRONG_PASSWORD_MSG);
         }
         if (!newPassword.equals(confirmPassword)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "New password and confirm password do not match.");

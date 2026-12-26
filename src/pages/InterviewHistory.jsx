@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { CalendarDays, X, Trophy, Play, Download, TrendingUp, Bot, User } from 'lucide-react'
 import { api } from '../data/api.js'
+import ModalPortal from '../components/ModalPortal.jsx'
 
 export default function InterviewHistory() {
   const nav = useNavigate()
@@ -9,6 +10,7 @@ export default function InterviewHistory() {
   const [loading, setLoading] = useState(true)
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const [visibleCount, setVisibleCount] = useState(5)
 
   useEffect(() => {
     api
@@ -124,7 +126,7 @@ export default function InterviewHistory() {
         </div>
       ) : (
         <div className="space-y-3">
-          {historyList.map((item) => {
+          {historyList.slice(0, visibleCount).map((item) => {
             const isCompleted = item.status === 'COMPLETED'
             return (
               <div
@@ -165,15 +167,39 @@ export default function InterviewHistory() {
               </div>
             )
           })}
+
+          {historyList.length > 5 && (
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+              {visibleCount < historyList.length && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => Math.min(c + 5, historyList.length))}
+                  className="btn-ghost inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold"
+                >
+                  <span>Show More (+{Math.min(5, historyList.length - visibleCount)})</span>
+                </button>
+              )}
+              {visibleCount > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(5)}
+                  className="rounded-xl border border-purple-500/20 px-4 py-2 text-xs font-semibold text-slate-400 hover:text-purple-400"
+                >
+                  Show Less
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Full Report & Conversation Replay Modal */}
+      {/* Full Report & Conversation Replay Modal (Portaled for full-screen blur!) */}
       {detail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
           <div
             className="card w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 space-y-5 shadow-2xl"
-            style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+            style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}
           >
             <div className="flex items-start justify-between border-b border-purple-500/15 pb-3">
               <div className="flex items-center gap-2.5">
@@ -278,6 +304,7 @@ export default function InterviewHistory() {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   )

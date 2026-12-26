@@ -14,12 +14,10 @@ function Item({ item, onNavigate, collapsed }) {
       onClick={onNavigate}
       title={collapsed ? item.label : undefined}
       className={({ isActive }) =>
-        `group relative flex items-center rounded-xl py-2.5 text-xs font-semibold transition-all duration-200 ${
-          collapsed ? 'justify-center px-2' : 'justify-between px-3.5'
-        } ${
-          isActive
-            ? 'btn-grad text-white shadow-md'
-            : 'text-slate-400 hover:bg-purple-500/10 hover:text-purple-600'
+        `group relative flex items-center rounded-xl py-2.5 text-[14px] font-semibold transition-all duration-200 ${collapsed ? 'justify-center px-2' : 'justify-between px-3.5'
+        } ${isActive
+          ? 'btn-grad text-white shadow-md'
+          : 'text-slate-400 hover:bg-purple-500/10 hover:text-purple-600'
         }`
       }
     >
@@ -51,9 +49,8 @@ export default function Sidebar({ open, onClose, collapsed, onToggleCollapse }) 
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex shrink-0 flex-col border-r pb-4 pt-5 transition-all duration-300 ease-in-out lg:static lg:translate-x-0 ${
-          collapsed ? 'w-[78px] px-2.5' : 'w-[260px] px-4'
-        } ${open ? 'translate-x-0' : '-translate-x-full'}`}
+        className={`fixed inset-y-0 left-0 z-50 flex shrink-0 flex-col border-r pb-4 pt-5 transition-all duration-300 ease-in-out lg:static lg:translate-x-0 ${collapsed ? 'w-[78px] px-2.5' : 'w-[260px] px-4'
+          } ${open ? 'translate-x-0' : '-translate-x-full'}`}
         style={{
           background: 'var(--side)',
           borderColor: 'var(--side-border)',

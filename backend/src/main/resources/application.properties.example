@@ -43,17 +43,19 @@ spring.mail.properties.mail.smtp.writetimeout=5000
 app.mail.from=${SMTP_FROM:noreply@intervexa.ai}
 
 # ==========================================================
-# Local Ollama AI Configuration (Qwen3 1.7B)
+# Local Ollama AI Configuration (Qwen3 4B)
 # ==========================================================
 app.ai.ollama.base-url=${OLLAMA_BASE_URL:http://localhost:11434}
-app.ai.ollama.model=${OLLAMA_MODEL:qwen3:1.7b}
-app.ai.ollama.timeout-seconds=${OLLAMA_TIMEOUT_SECONDS:90}
+app.ai.ollama.model=${OLLAMA_MODEL:qwen3:4b}
+app.ai.ollama.timeout-seconds=${OLLAMA_TIMEOUT_SECONDS:120}
 app.ai.ollama.keep-alive=${OLLAMA_KEEP_ALIVE:10m}
 app.ai.ollama.think=${OLLAMA_THINK:false}
-app.ai.ollama.max-tokens=${OLLAMA_MAX_TOKENS:512}
+app.ai.ollama.chat-think=${OLLAMA_CHAT_THINK:false}
+app.ai.ollama.max-tokens=${OLLAMA_MAX_TOKENS:768}
+app.ai.ollama.num-ctx=${OLLAMA_NUM_CTX:4096}
 app.ai.ollama.top-p=${OLLAMA_TOP_P:0.9}
 app.ai.ollama.top-k=${OLLAMA_TOP_K:40}
-app.ai.ollama.repeat-penalty=${OLLAMA_REPEAT_PENALTY:1.18}
+app.ai.ollama.repeat-penalty=${OLLAMA_REPEAT_PENALTY:1.12}
 app.ai.ollama.repeat-last-n=${OLLAMA_REPEAT_LAST_N:128}
 
 # ==========================================================

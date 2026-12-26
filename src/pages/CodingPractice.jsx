@@ -26,6 +26,7 @@ import {
   Cpu,
 } from 'lucide-react'
 import { api } from '../data/api.js'
+import ModalPortal from '../components/ModalPortal.jsx'
 
 export default function CodingPractice() {
   const [searchParams] = useSearchParams()
@@ -56,9 +57,9 @@ export default function CodingPractice() {
   const pageSize = 10
 
   const [selectedSubmission, setSelectedSubmission] = useState(null)
-  const [showLeaderboard, setShowLeaderboard] = useState(false)
-  const [selectedContest, setSelectedContest] = useState(null)
+  const [copiedModalCode, setCopiedModalCode] = useState(false)
   const [showDailyHistory, setShowDailyHistory] = useState(false)
+  const [visibleTopicCount, setVisibleTopicCount] = useState(5)
 
   const [stats, setStats] = useState({
     totalProblems: 0,
@@ -73,8 +74,6 @@ export default function CodingPractice() {
   })
   const [daily, setDaily] = useState(null)
   const [topicProgress, setTopicProgress] = useState([])
-  const [contests, setContests] = useState([])
-  const [leaderboard, setLeaderboard] = useState([])
   const [submissions, setSubmissions] = useState([])
   const [recommendedProblems, setRecommendedProblems] = useState([])
   const [problemData, setProblemData] = useState({ problems: [], total: 0, page: 1, totalPages: 1 })
@@ -87,7 +86,6 @@ export default function CodingPractice() {
         if (m?.companies) setCompanies(m.companies)
       })
       .catch(() => { })
-    api.getContestLeaderboard().then((l) => setLeaderboard(l || [])).catch(() => { })
   }, [])
 
   useEffect(() => {
@@ -95,15 +93,13 @@ export default function CodingPractice() {
       api.getCodingStatistics(),
       api.getDailyChallenge(),
       api.getTopicProgress(),
-      api.getContests(),
       api.getCodingSubmissions(),
       api.getCodingRecommendations(),
     ])
-      .then(([st, d, tp, c, subs, recs]) => {
+      .then(([st, d, tp, subs, recs]) => {
         if (st) setStats(st)
         if (d) setDaily(d)
         if (tp) setTopicProgress(tp)
-        if (c) setContests(c)
         if (subs) setSubmissions(subs)
         if (recs) setRecommendedProblems(recs)
       })
@@ -135,15 +131,6 @@ export default function CodingPractice() {
     e.stopPropagation()
     try {
       await api.toggleProblemBookmark(id)
-      setRefreshTrigger((v) => v + 1)
-    } catch {
-      // ignore
-    }
-  }
-
-  const handleContestRegister = async (id) => {
-    try {
-      await api.registerContest(id)
       setRefreshTrigger((v) => v + 1)
     } catch {
       // ignore
@@ -190,13 +177,6 @@ export default function CodingPractice() {
               <Zap size={16} />
               <span>Solve Daily Challenge</span>
             </Link>
-            <button
-              onClick={() => setActiveTab('problems')}
-              className="btn-ghost inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors"
-            >
-              <Search size={15} />
-              <span>Explore 450+ Problems</span>
-            </button>
           </div>
         </div>
 
@@ -205,7 +185,6 @@ export default function CodingPractice() {
           {[
             { id: 'dashboard', label: 'Dashboard', icon: Code2 },
             { id: 'problems', label: 'Problem Library', icon: BookOpen, count: problemData.total },
-            { id: 'contests', label: 'Contests', icon: Trophy, badge: 'Live' },
             { id: 'submissions', label: 'Coding History', icon: Clock, count: submissions.length },
           ].map((tab) => {
             const Icon = tab.icon
@@ -480,20 +459,22 @@ export default function CodingPractice() {
             </div>
           </div>
 
-          {/* Topic-Wise Progress Grid (All 20 Topics) */}
-          <div className="card rounded-3xl p-6">
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between mb-6">
+          {/* Topic-Wise Progress Grid (Progressive disclosure: 5 at a time!) */}
+          <div className="card rounded-3xl p-5 sm:p-6">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between mb-5">
               <div>
                 <h2 className="text-base font-bold text-white">Topic-Wise Coding Mastery</h2>
                 <p className="text-xs text-slate-400">
                   Track your preparation across foundational and advanced algorithmic domains
                 </p>
               </div>
-              <span className="text-xs font-semibold text-purple-400">20 DSA Topics Tracked</span>
+              <span className="text-xs font-semibold text-purple-400">
+                Showing {Math.min(visibleTopicCount, topicProgress.length)} of {topicProgress.length} Topics
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5">
-              {topicProgress.map((t) => (
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+              {topicProgress.slice(0, visibleTopicCount).map((t) => (
                 <div
                   key={t.topic}
                   onClick={() => {
@@ -502,11 +483,11 @@ export default function CodingPractice() {
                   }}
                   className="card group cursor-pointer rounded-2xl p-3.5 transition-all hover:border-purple-500/40 hover:-translate-y-0.5"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-white group-hover:text-purple-400 transition-colors">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white group-hover:text-purple-400 transition-colors truncate">
                       {t.topic}
                     </span>
-                    <span className="text-[10px] font-mono font-semibold text-slate-400">
+                    <span className="text-[10px] font-mono font-semibold text-slate-400 shrink-0">
                       {t.solved}/{t.total}
                     </span>
                   </div>
@@ -533,6 +514,30 @@ export default function CodingPractice() {
                 </div>
               ))}
             </div>
+
+            {topicProgress.length > 5 && (
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                {visibleTopicCount < topicProgress.length && (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleTopicCount((c) => Math.min(c + 5, topicProgress.length))}
+                    className="btn-ghost inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold"
+                  >
+                    <span>View More (+{Math.min(5, topicProgress.length - visibleTopicCount)})</span>
+                    <ChevronRight size={14} />
+                  </button>
+                )}
+                {visibleTopicCount > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleTopicCount(5)}
+                    className="rounded-xl border border-purple-500/20 px-4 py-2 text-xs font-semibold text-slate-400 hover:text-purple-400"
+                  >
+                    Show Less
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -948,107 +953,7 @@ export default function CodingPractice() {
         </div>
       )}
 
-      {/* TAB 3: CONTESTS */}
-      {activeTab === 'contests' && (
-        <div className="space-y-6">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-white">Intervexa Weekly & Biweekly Contests</h2>
-              <p className="text-xs text-slate-400">
-                Compete live with candidates worldwide, solve 4 algorithmic problems in 90 minutes & climb the global rank
-              </p>
-            </div>
-            <button
-              onClick={() => setShowLeaderboard(true)}
-              className="btn-ghost flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold"
-            >
-              <Trophy size={15} className="text-amber-400" />
-              <span>View Global Leaderboard</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {contests.map((c) => (
-              <div
-                key={c.id}
-                className="card flex flex-col justify-between rounded-3xl p-6 transition-all hover:border-purple-500/40"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`rounded-md px-2.5 py-0.5 text-[10px] font-bold ${c.status === 'Active'
-                        ? 'bg-rose-500/15 text-rose-400 animate-pulse'
-                        : c.status === 'Upcoming'
-                          ? 'bg-indigo-500/15 text-indigo-400'
-                          : 'bg-slate-500/15 text-slate-400'
-                        }`}
-                    >
-                      {c.status.toUpperCase()}
-                    </span>
-                    <span className="text-[11px] font-mono text-purple-400">{c.duration}</span>
-                  </div>
-
-                  <h3 className="text-base font-bold text-white">{c.title}</h3>
-
-                  <div className="space-y-1.5 text-xs text-slate-300">
-                    <div className="flex items-center gap-2">
-                      <Calendar size={13} className="text-purple-400" />
-                      <span>{c.date}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Code2 size={13} className="text-purple-400" />
-                      <span>{c.problemCount ?? 4} Problems (800 Total Pts)</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Award size={13} className="text-purple-400" />
-                      <span>{(c.registeredCount ?? 0).toLocaleString()} Candidates Registered</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-6 border-t border-purple-500/15 pt-4">
-                  {c.status === 'Active' ? (
-                    <Link
-                      to="/coding-practice/problem/1"
-                      className="btn-grad flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold text-white shadow-lg"
-                    >
-                      <Zap size={14} />
-                      <span>Enter Live Contest</span>
-                    </Link>
-                  ) : c.status === 'Upcoming' ? (
-                    <button
-                      onClick={() => handleContestRegister(c.id)}
-                      className={`flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition-all ${c.registered
-                        ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-400'
-                        : 'btn-grad text-white shadow-md'
-                        }`}
-                    >
-                      {c.registered ? (
-                        <>
-                          <Check size={14} />
-                          <span>Registered</span>
-                        </>
-                      ) : (
-                        <span>Register Now</span>
-                      )}
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => setShowLeaderboard(true)}
-                      className="btn-ghost flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold"
-                    >
-                      <Eye size={14} />
-                      <span>View Results & Leaderboard</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: CODING HISTORY (SUBMISSIONS) */}
+      {/* TAB 3: CODING HISTORY (SUBMISSIONS) */}
       {activeTab === 'submissions' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -1140,10 +1045,11 @@ export default function CodingPractice() {
         </div>
       )}
 
-      {/* MODAL: VIEW SUBMITTED CODE */}
+      {/* MODAL: VIEW SUBMITTED CODE (Portaled for 100% full-screen blur!) */}
       {selectedSubmission && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="card w-full max-w-2xl overflow-hidden rounded-3xl p-6 shadow-2xl">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
+          <div className="card w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 shadow-2xl" style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}>
             <div className="flex items-center justify-between border-b border-purple-500/15 pb-4">
               <div>
                 <h3 className="text-base font-bold text-white">{selectedSubmission.problemTitle}</h3>
@@ -1160,9 +1066,35 @@ export default function CodingPractice() {
               </button>
             </div>
 
-            <div className="mt-4">
-              <pre className="max-h-96 overflow-y-auto rounded-2xl bg-black/50 p-4 text-xs font-mono text-purple-200 border border-purple-500/15">
-                <code>{selectedSubmission.code}</code>
+            <div className="mt-4 overflow-hidden rounded-2xl border border-slate-700" style={{ backgroundColor: '#0f172a' }}>
+              <div
+                className="flex items-center justify-between border-b border-slate-700/80 px-4 py-2 text-[11px]"
+                style={{ backgroundColor: '#1e293b', color: '#cbd5e1' }}
+              >
+                <span className="font-mono font-bold uppercase tracking-wider keep-white" style={{ color: '#e2e8f0' }}>
+                  {selectedSubmission.language}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(selectedSubmission.code || '')
+                    setCopiedModalCode(true)
+                    setTimeout(() => setCopiedModalCode(false), 1800)
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-600 px-2 py-0.5 text-[10px] font-semibold keep-white hover:bg-slate-700"
+                  style={{ color: '#f8fafc', backgroundColor: '#334155' }}
+                >
+                  {copiedModalCode ? <Check size={11} /> : <ExternalLink size={11} />}
+                  <span>{copiedModalCode ? 'Copied!' : 'Copy Code'}</span>
+                </button>
+              </div>
+              <pre
+                className="max-h-96 overflow-auto p-4 text-xs font-mono leading-relaxed keep-white"
+                style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
+              >
+                <code className="keep-white" style={{ color: '#f8fafc' }}>
+                  {selectedSubmission.code || '// No code captured for this submission'}
+                </code>
               </pre>
             </div>
 
@@ -1187,100 +1119,14 @@ export default function CodingPractice() {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
-      {/* MODAL: CONTEST LEADERBOARD */}
-      {showLeaderboard && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="card w-full max-w-2xl overflow-hidden rounded-3xl p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-purple-500/15 pb-4">
-              <div className="flex items-center gap-2">
-                <Trophy size={20} className="text-amber-400" />
-                <div>
-                  <h3 className="text-base font-bold text-white">Weekly Contest Leaderboard</h3>
-                  <p className="text-xs text-slate-400">Real-time standings across participants worldwide</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowLeaderboard(false)}
-                className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:text-white"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-purple-500/15 bg-purple-500/5 text-[10px] font-bold uppercase text-slate-400">
-                    <th className="py-2.5 px-3">Rank</th>
-                    <th className="py-2.5 px-3">Candidate</th>
-                    <th className="py-2.5 px-3 text-center">Score</th>
-                    <th className="py-2.5 px-3 text-center">Country</th>
-                    <th className="py-2.5 px-3 text-right">Finish Time</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-purple-500/10">
-                  {leaderboard.map((item) => (
-                    <tr
-                      key={item.rank}
-                      className={
-                        item.isCurrentUser
-                          ? 'bg-purple-500/15 font-bold text-purple-300'
-                          : 'hover:bg-purple-500/5 text-slate-300'
-                      }
-                    >
-                      <td className="py-2.5 px-3 font-mono font-bold">
-                        {item.rank <= 3 ? (
-                          <span
-                            className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-black ${item.rank === 1
-                              ? 'bg-amber-400 text-black'
-                              : item.rank === 2
-                                ? 'bg-slate-300 text-black'
-                                : 'bg-amber-700 text-white'
-                              }`}
-                          >
-                            #{item.rank}
-                          </span>
-                        ) : (
-                          <span>#{item.rank}</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-white">
-                        {item.user}
-                        {item.isCurrentUser && (
-                          <span className="ml-2 rounded bg-purple-500/30 px-1.5 py-0.5 text-[9px] font-bold text-purple-200">
-                            You
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-mono font-bold text-purple-400">
-                        {item.score}
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-mono">{item.country}</td>
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-400">{item.finishTime}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="mt-5 text-right">
-              <button
-                onClick={() => setShowLeaderboard(false)}
-                className="btn-grad rounded-xl px-4 py-2 text-xs font-bold text-white"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: DAILY CHALLENGE HISTORY */}
+      {/* MODAL: DAILY CHALLENGE HISTORY (Portaled for 100% full-screen blur!) */}
       {showDailyHistory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="card w-full max-w-lg overflow-hidden rounded-3xl p-6 shadow-2xl">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
+          <div className="card w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl p-6 shadow-2xl" style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}>
             <div className="flex items-center justify-between border-b border-purple-500/15 pb-4">
               <div className="flex items-center gap-2">
                 <Flame size={20} className="text-orange-500" />
@@ -1341,6 +1187,7 @@ export default function CodingPractice() {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   )

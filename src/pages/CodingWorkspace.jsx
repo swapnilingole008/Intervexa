@@ -93,6 +93,8 @@ export default function CodingWorkspace() {
   const [runResult, setRunResult] = useState(null)
   const [submissionResult, setSubmissionResult] = useState(null)
   const [isBookmarked, setIsBookmarked] = useState(false)
+  const [expandedSubId, setExpandedSubId] = useState(null)
+  const [copiedSubId, setCopiedSubId] = useState(null)
 
   const [aiOpen, setAiOpen] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
@@ -207,6 +209,14 @@ export default function CodingWorkspace() {
         code,
       })
       setSubmissionResult(res)
+      // Immediately prepend the newly submitted attempt (with code!) into the Submissions tab
+      if (res?.id) {
+        setProblem((prev) =>
+          prev
+            ? { ...prev, submissions: [res, ...(prev.submissions || []).filter((s) => s.id !== res.id)] }
+            : prev
+        )
+      }
       const updated = await api.getCodingProblemById(problem.id)
       if (updated) setProblem(updated)
     } catch (e) {
@@ -364,11 +374,11 @@ export default function CodingWorkspace() {
             <Bookmark size={16} className={isBookmarked ? 'fill-amber-400' : ''} />
           </button>
 
-          {/* Language Selector */}
+          {/* Language Selector (Desktop md+ in top bar; Mobile gets dedicated toolbar in Code view) */}
           <select
             value={language}
             onChange={(e) => handleLanguageChange(e.target.value)}
-            className="rounded-lg border px-2.5 py-1 text-xs font-semibold outline-none cursor-pointer"
+            className="hidden md:block rounded-lg border px-2.5 py-1 text-xs font-semibold outline-none cursor-pointer"
             style={{
               background: 'var(--opt-bg)',
               borderColor: 'var(--opt-border)',
@@ -384,7 +394,7 @@ export default function CodingWorkspace() {
           {/* Reset Code */}
           <button
             onClick={handleResetCode}
-            className="rounded-lg p-1.5 text-slate-400 hover:text-purple-600 transition-colors"
+            className="hidden md:block rounded-lg p-1.5 text-slate-400 hover:text-purple-600 transition-colors"
             title="Reset to Template"
           >
             <RotateCcw size={15} />
@@ -394,7 +404,7 @@ export default function CodingWorkspace() {
           <button
             onClick={handleRunCode}
             disabled={isRunning || isSubmitting}
-            className="btn-ghost flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+            className="btn-ghost hidden md:flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
           >
             {isRunning ? (
               <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-purple-500 border-t-transparent" />
@@ -408,7 +418,8 @@ export default function CodingWorkspace() {
           <button
             onClick={handleSubmitCode}
             disabled={isRunning || isSubmitting}
-            className="btn-grad flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold text-white shadow-md disabled:opacity-50"
+            className="btn-grad keep-white hidden md:flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold text-white shadow-md disabled:opacity-50"
+            style={{ color: '#ffffff' }}
           >
             {isSubmitting ? (
               <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -426,12 +437,74 @@ export default function CodingWorkspace() {
                 ? 'border-purple-400 bg-purple-600/20 text-purple-600'
                 : 'border-purple-500/20 text-slate-400 hover:border-purple-400 hover:text-purple-600'
             }`}
+            title="AI Copilot"
           >
             <Sparkles size={14} className="text-purple-500" />
             <span className="hidden sm:inline">AI Copilot</span>
           </button>
         </div>
       </header>
+
+      {/* Mobile-Only Code Action Toolbar — visible ONLY when viewing Code tab (< md) */}
+      {mobileView === 'code' && (
+        <div
+          className="flex md:hidden shrink-0 items-center justify-between gap-2 border-b px-3 py-2"
+          style={{ background: 'var(--subbox-bg)', borderColor: 'var(--card-border)' }}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <select
+              value={language}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className="rounded-lg border px-2 py-1.5 text-[11px] font-semibold outline-none max-w-[130px]"
+              style={{
+                background: 'var(--opt-bg)',
+                borderColor: 'var(--opt-border)',
+                color: 'var(--text-main)',
+              }}
+            >
+              <option value="javascript">JavaScript</option>
+              <option value="java">Java</option>
+              <option value="python">Python 3</option>
+              <option value="cpp">C++ 17</option>
+            </select>
+            <button
+              onClick={handleResetCode}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-purple-500/20 text-slate-400 hover:text-purple-500"
+              title="Reset to Template"
+            >
+              <RotateCcw size={14} />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={handleRunCode}
+              disabled={isRunning || isSubmitting}
+              className="btn-ghost flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold disabled:opacity-50"
+            >
+              {isRunning ? (
+                <div className="h-3 w-3 animate-spin rounded-full border-2 border-purple-500 border-t-transparent" />
+              ) : (
+                <Play size={12} className="fill-current text-emerald-500" />
+              )}
+              <span>Run</span>
+            </button>
+            <button
+              onClick={handleSubmitCode}
+              disabled={isRunning || isSubmitting}
+              className="btn-grad keep-white flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-bold text-white shadow disabled:opacity-50"
+              style={{ color: '#ffffff' }}
+            >
+              {isSubmitting ? (
+                <div className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              ) : (
+                <Send size={12} />
+              )}
+              <span>Submit</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Split Body: Left Specs & Right IDE + Collapsible AI */}
       <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden w-full">
@@ -606,39 +679,112 @@ export default function CodingWorkspace() {
             {/* Submissions Tab */}
             {activeLeftTab === 'submissions' && (
               <div className="flex flex-col gap-3">
-                <div className="text-xs font-bold text-slate-400">Your Submission History for #{problem.id}</div>
-                {problem.submissions?.length === 0 ? (
+                <div className="text-xs font-bold text-slate-400">
+                  Your Submission History for #{problem.id}
+                </div>
+                {!problem.submissions?.length ? (
                   <div className="card rounded-xl p-6 text-center text-xs text-slate-400">
                     No submissions yet. Write your code and click <strong>Submit</strong>!
                   </div>
                 ) : (
-                  problem.submissions?.map((s) => (
-                    <div
-                      key={s.id}
-                      className="card rounded-xl p-3 flex items-center justify-between text-xs"
-                      style={{ background: 'var(--subbox-bg)' }}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        {s.status === 'Accepted' ? (
-                          <CheckCircle2 size={16} className="text-emerald-500" />
-                        ) : (
-                          <XCircle size={16} className="text-rose-500" />
-                        )}
-                        <div>
-                          <div className={`font-bold ${s.status === 'Accepted' ? 'text-emerald-500' : 'text-rose-500'}`}>
-                            {s.status}
+                  problem.submissions.map((s) => {
+                    const isAccepted = s.status === 'Accepted'
+                    const isExpanded = expandedSubId === s.id
+                    return (
+                      <div
+                        key={s.id}
+                        className="card rounded-xl overflow-hidden text-xs border"
+                        style={{ background: 'var(--subbox-bg)', borderColor: 'var(--card-border)' }}
+                      >
+                        <div className="p-3 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {isAccepted ? (
+                              <CheckCircle2 size={16} className="text-emerald-500 shrink-0" />
+                            ) : (
+                              <XCircle size={16} className="text-rose-500 shrink-0" />
+                            )}
+                            <div className="min-w-0">
+                              <div className={`font-bold ${isAccepted ? 'text-emerald-500' : 'text-rose-500'}`}>
+                                {s.status}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate">
+                                {new Date(s.timestamp).toLocaleString()} • <span className="uppercase">{s.language}</span>
+                                {s.totalTestCases ? ` • ${s.passedTestCases ?? 0}/${s.totalTestCases} passed` : ''}
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-[10px] text-slate-400">
-                            {new Date(s.timestamp).toLocaleDateString()} • {s.language}
+
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <div className="text-right text-[11px] font-mono text-slate-300 hidden sm:block">
+                              <div>{s.runtime}</div>
+                              <div className="text-slate-400 text-[10px]">{s.memory}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedSubId(isExpanded ? null : s.id)}
+                              className="btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
+                            >
+                              <FileCode size={12} />
+                              <span>{isExpanded ? 'Hide Code' : 'View Code'}</span>
+                            </button>
                           </div>
                         </div>
+
+                        {isExpanded && (
+                          <div
+                            className="border-t border-slate-700 overflow-hidden"
+                            style={{ backgroundColor: '#0f172a' }}
+                          >
+                            <div
+                              className="flex items-center justify-between px-3 py-1.5 border-b border-slate-700/80 text-[10px]"
+                              style={{ backgroundColor: '#1e293b', color: '#e2e8f0' }}
+                            >
+                              <span className="font-mono font-bold uppercase tracking-wider keep-white" style={{ color: '#e2e8f0' }}>
+                                Submitted {s.language} Code
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (s.code) {
+                                      setLanguage(s.language || language)
+                                      setCode(s.code)
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-600 px-2 py-0.5 font-semibold keep-white hover:bg-slate-700"
+                                  style={{ backgroundColor: '#334155', color: '#f8fafc' }}
+                                >
+                                  <RotateCcw size={10} />
+                                  <span>Load</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(s.code || '')
+                                    setCopiedSubId(s.id)
+                                    setTimeout(() => setCopiedSubId(null), 1800)
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-600 px-2 py-0.5 font-semibold keep-white hover:bg-slate-700"
+                                  style={{ backgroundColor: '#334155', color: '#f8fafc' }}
+                                >
+                                  {copiedSubId === s.id ? <Check size={10} /> : <Copy size={10} />}
+                                  <span>{copiedSubId === s.id ? 'Copied' : 'Copy'}</span>
+                                </button>
+                              </div>
+                            </div>
+                            <pre
+                              className="max-h-72 overflow-auto p-3 text-[11px] font-mono leading-relaxed keep-white"
+                              style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
+                            >
+                              <code className="keep-white" style={{ color: '#f8fafc' }}>
+                                {s.code || '// No code saved for this submission'}
+                              </code>
+                            </pre>
+                          </div>
+                        )}
                       </div>
-                      <div className="text-right text-[11px] font-mono text-slate-300">
-                        <div>{s.runtime}</div>
-                        <div className="text-slate-400 text-[10px]">{s.memory}</div>
-                      </div>
-                    </div>
-                  ))
+                    )
+                  })
                 )}
               </div>
             )}
@@ -1051,11 +1197,17 @@ export default function CodingWorkspace() {
           </div>
         </div>
 
-        {/* AI Coding Assistant Drawer (Collapsible Right Side) */}
+        {/* AI Coding Assistant Drawer — Overlay drawer on Mobile/Tablet (< xl), docked right pane on Desktop (xl+) */}
         {aiOpen && (
-          <aside className="flex w-80 lg:w-96 shrink-0 min-h-0 flex-col border-l overflow-hidden shadow-2xl transition-all"
-            style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}
-          >
+          <>
+            <div
+              className="fixed inset-0 top-12 z-[75] bg-black/45 backdrop-blur-[2px] xl:hidden"
+              onClick={() => setAiOpen(false)}
+            />
+            <aside
+              className="fixed right-0 top-12 bottom-0 z-[80] flex w-full max-w-[390px] xl:static xl:z-auto xl:w-96 xl:max-w-none shrink-0 min-h-0 flex-col border-l overflow-hidden shadow-2xl transition-all"
+              style={{ borderColor: 'var(--card-border)', backgroundColor: 'var(--side)' }}
+            >
             {/* AI Header */}
             <div className="flex h-12 shrink-0 items-center justify-between border-b px-4"
               style={{ borderColor: 'var(--card-border)' }}
@@ -1066,7 +1218,7 @@ export default function CodingWorkspace() {
                 </span>
                 <div>
                   <h3 className="text-xs font-bold text-white">AI Coding Copilot</h3>
-                  <span className="text-[10px] text-emerald-500 font-semibold">Ollama • Qwen3 1.7B</span>
+                  <span className="text-[10px] text-emerald-500 font-semibold">Ollama • Qwen3 4B</span>
                 </div>
               </div>
               <button
@@ -1172,6 +1324,7 @@ export default function CodingWorkspace() {
               </button>
             </form>
           </aside>
+          </>
         )}
       </div>
     </div>

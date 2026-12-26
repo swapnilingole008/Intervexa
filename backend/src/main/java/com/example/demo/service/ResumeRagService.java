@@ -15,7 +15,7 @@ import tools.jackson.databind.ObjectMapper;
  * Tuned for 8 GB RAM / Intel integrated graphics:
  * - No external vector DB (Chroma/Qdrant) or extra Python sidecar needed for 1-2 page resumes.
  * - Section-aware overlapping chunking + TF/IDF-like weighted keyword overlap retrieval (<1 ms per turn).
- * - Produces compact, grounded resume snippets for Ollama qwen3:1.7b prompts.
+ * - Produces compact, grounded resume snippets for Ollama qwen3:4b prompts.
  */
 @Service
 public class ResumeRagService {

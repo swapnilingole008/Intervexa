@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 import { jsPDF } from 'jspdf'
 import { api } from '../data/api.js'
+import ModalPortal from '../components/ModalPortal.jsx'
 
 const metricOptions = [
   { id: 'overall', label: 'Overall Readiness', color: '#8b5cf6' },
@@ -67,6 +68,7 @@ export default function Performance() {
   const [metricKey, setMetricKey] = useState('overall')
   const [companyFilter, setCompanyFilter] = useState('all')
   const [sessionFilter, setSessionFilter] = useState('all')
+  const [visibleSessionsCount, setVisibleSessionsCount] = useState(5)
   const [downloadToast, setDownloadToast] = useState(false)
   const [activeSessionDetail, setActiveSessionDetail] = useState(null)
 
@@ -675,7 +677,7 @@ export default function Performance() {
 
           {/* Company filter buttons */}
           <div
-            className="flex items-center rounded-xl border p-1"
+            className="flex flex-wrap items-center gap-1 rounded-xl border p-1 w-full sm:w-auto"
             style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)' }}
           >
             {[
@@ -686,11 +688,12 @@ export default function Performance() {
               <button
                 key={f.id}
                 onClick={() => setCompanyFilter(f.id)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
+                className={`rounded-lg px-2.5 py-1 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
                   companyFilter === f.id
-                    ? 'btn-grad text-white shadow-sm'
+                    ? 'btn-grad keep-white text-white shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
+                style={companyFilter === f.id ? { color: '#ffffff' } : {}}
               >
                 {f.label}
               </button>
@@ -841,7 +844,7 @@ export default function Performance() {
 
           {/* Category tabs */}
           <div
-            className="flex items-center rounded-xl border p-1"
+            className="flex flex-wrap items-center gap-1 rounded-xl border p-1 w-full sm:w-auto"
             style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)' }}
           >
             {[
@@ -853,11 +856,12 @@ export default function Performance() {
               <button
                 key={sf.id}
                 onClick={() => setSessionFilter(sf.id)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
+                className={`rounded-lg px-2.5 py-1 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
                   sessionFilter === sf.id
-                    ? 'btn-grad text-white shadow-sm'
+                    ? 'btn-grad keep-white text-white shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
+                style={sessionFilter === sf.id ? { color: '#ffffff' } : {}}
               >
                 {sf.label}
               </button>
@@ -866,7 +870,7 @@ export default function Performance() {
         </div>
 
         <div className="space-y-3">
-          {filteredSessions.map((session) => (
+          {filteredSessions.slice(0, visibleSessionsCount).map((session) => (
             <div
               key={session.id}
               className="flex flex-col gap-3 rounded-2xl border border-purple-500/15 bg-purple-500/5 p-4 sm:flex-row sm:items-center sm:justify-between transition-all hover:bg-purple-500/10"
@@ -903,14 +907,39 @@ export default function Performance() {
             </div>
           ))}
         </div>
+
+        {filteredSessions.length > 5 && (
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            {visibleSessionsCount < filteredSessions.length && (
+              <button
+                type="button"
+                onClick={() => setVisibleSessionsCount((c) => Math.min(c + 5, filteredSessions.length))}
+                className="btn-ghost inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold"
+              >
+                <span>Show More (+{Math.min(5, filteredSessions.length - visibleSessionsCount)})</span>
+                <ChevronRight size={14} />
+              </button>
+            )}
+            {visibleSessionsCount > 5 && (
+              <button
+                type="button"
+                onClick={() => setVisibleSessionsCount(5)}
+                className="rounded-xl border border-purple-500/20 px-4 py-2 text-xs font-semibold text-slate-400 hover:text-purple-400"
+              >
+                Show Less
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Session Detail Modal */}
+      {/* Session Detail Modal (Portaled for 100% full-screen blur!) */}
       {activeSessionDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md animate-fade-in">
           <div
-            className="w-full max-w-lg rounded-3xl border p-6 shadow-2xl space-y-4"
-            style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+            className="w-full max-w-lg rounded-3xl border p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+            style={{ backgroundColor: 'var(--side)', borderColor: 'var(--card-border)' }}
           >
             <div className="flex items-start justify-between">
               <div>
@@ -967,6 +996,7 @@ export default function Performance() {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   )

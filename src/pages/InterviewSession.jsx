@@ -134,6 +134,9 @@ export default function InterviewSession() {
   const [finishing, setFinishing] = useState(false)
   const [finalReport, setFinalReport] = useState(state?.session?.report || null)
   const [elapsedSec, setElapsedSec] = useState(0)
+  const [introRetryRequired, setIntroRetryRequired] = useState(false)
+  const [offTopicWarningCount, setOffTopicWarningCount] = useState(() => state?.session?.offTopicWarningCount || 0)
+  const [rollingSummary, setRollingSummary] = useState(() => state?.session?.rollingSummary || '')
 
   // Inner transcript container ref (scroll ONLY this box — never clip the navbar!)
   const transcriptBoxRef = useRef(null)
@@ -178,6 +181,8 @@ export default function InterviewSession() {
             knownConcepts: [], masteredConcepts: [], weakConcepts: [], unknownConcepts: [], revisionTopics: [],
           })
           setCurrentDifficulty(res.currentDifficulty || res.difficulty || 'BEGINNER')
+          setOffTopicWarningCount(res.offTopicWarningCount || 0)
+          setRollingSummary(res.rollingSummary || '')
           const qs = res.questions || []
           const lastQ = qs.length > 0 ? qs[qs.length - 1] : null
           setActiveQuestion(lastQ)
@@ -435,6 +440,7 @@ export default function InterviewSession() {
     // Immediately show "AI is thinking..." state and scroll inner transcript down
     clearNoVoiceTimer()
     setNoVoiceWarning(false)
+    setIntroRetryRequired(false)
     setStage('thinking')
     setLiveCaption('')
     setShowHint(false)
@@ -457,6 +463,9 @@ export default function InterviewSession() {
       setLatestEval(res.evaluation)
       if (res.knowledgeProfile) setKnowledgeProfile(res.knowledgeProfile)
       if (res.currentDifficulty) setCurrentDifficulty(res.currentDifficulty)
+      if (typeof res.offTopicWarningCount === 'number') setOffTopicWarningCount(res.offTopicWarningCount)
+      if (typeof res.rollingSummary === 'string' && res.rollingSummary.trim()) setRollingSummary(res.rollingSummary)
+      setIntroRetryRequired(Boolean(res.introRetryRequired))
       if (typeof res.evaluation?.weightedScore === 'number' && !res.offTopic) {
         setEvalScores((prev) => [...prev, res.evaluation.weightedScore])
       }
@@ -559,6 +568,72 @@ export default function InterviewSession() {
   const handleRepeatQuestion = () => {
     if (!activeQuestion?.questionText || sendingRef.current) return
     speakAndThenListen(activeQuestion.questionText, false, true)
+  }
+
+  const handleSkipIntro = async () => {
+    const currentQ = activeQuestionRef.current
+    if (!session?.sessionId || !currentQ || sendingRef.current || finishedRef.current) return
+
+    sendingRef.current = true
+    stopListening()
+    if (ttsSupported) window.speechSynthesis.cancel()
+    clearNoVoiceTimer()
+    setNoVoiceWarning(false)
+    setIntroRetryRequired(false)
+    setLiveCaption('')
+    setShowHint(false)
+    finalTranscriptRef.current = ''
+    interimRef.current = ''
+    setStage('thinking')
+
+    try {
+      const res = await api.sendLiveInterviewTurn(session.sessionId, {
+        questionId: currentQ.id,
+        skipIntro: true,
+        answerMode: 'VOICE',
+        maxTurns: MAX_TURNS,
+      })
+
+      if (res.knowledgeProfile) setKnowledgeProfile(res.knowledgeProfile)
+      if (res.currentDifficulty) setCurrentDifficulty(res.currentDifficulty)
+      if (typeof res.offTopicWarningCount === 'number') setOffTopicWarningCount(res.offTopicWarningCount)
+      if (typeof res.rollingSummary === 'string' && res.rollingSummary.trim()) setRollingSummary(res.rollingSummary)
+
+      const added = []
+      const spokenParts = []
+      if (res.aiReply) {
+        added.push({
+          id: `skip-reply-${Date.now()}`,
+          from: 'ai-reply',
+          offTopic: false,
+          text: res.aiReply,
+        })
+        spokenParts.push(res.aiReply)
+      }
+      if (res.nextQuestion?.questionText) {
+        setActiveQuestion(res.nextQuestion)
+        added.push({
+          id: `q-${res.nextQuestion.id}-${Date.now()}`,
+          from: 'ai',
+          questionId: res.nextQuestion.id,
+          questionNumber: res.nextQuestion.questionNumber,
+          topic: res.nextQuestion.topic,
+          difficulty: res.nextQuestion.difficulty,
+          questionType: res.nextQuestion.questionType,
+          questionSource: res.nextQuestion.questionSource,
+          text: res.nextQuestion.questionText,
+        })
+        spokenParts.push(res.nextQuestion.questionText)
+      }
+      if (added.length > 0) setMessages((prev) => [...prev, ...added])
+
+      sendingRef.current = false
+      speakAndThenListen(spokenParts.join(' '), false, true)
+    } catch (err) {
+      sendingRef.current = false
+      setError(err.message || 'Could not skip introduction. Please try again.')
+      setStage('idle')
+    }
   }
 
   const handleFinishEarly = async () => {
@@ -787,11 +862,11 @@ export default function InterviewSession() {
   const OrbIcon = orbState.icon
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 h-[calc(100vh-110px)] min-h-[600px]">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:h-[calc(100vh-110px)] lg:min-h-[600px] pb-6 lg:pb-0">
       {/* ================================================================= */}
       {/* LEFT SIDE — VOICE-ONLY LIVE INTERVIEW + REFERENCE TRANSCRIPT      */}
       {/* ================================================================= */}
-      <section className="card flex min-h-0 flex-col overflow-hidden rounded-3xl lg:col-span-8">
+      <section className="card flex min-h-[72dvh] lg:min-h-0 flex-col overflow-hidden rounded-3xl lg:col-span-8">
         {/* Sticky Panel Header */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-purple-500/15 px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -884,20 +959,20 @@ export default function InterviewSession() {
         ) : (
           <>
             {/* Prominent Centered Live Voice Stage with Large AI Robot Sticker */}
-            <div className="shrink-0 border-b border-purple-500/15 px-5 py-3 flex flex-col items-center gap-2.5 text-center max-h-[42%] overflow-y-auto">
-              <div className={`relative grid h-32 w-32 sm:h-36 sm:w-36 shrink-0 place-items-center rounded-full border-4 bg-gradient-to-br from-purple-600/20 via-indigo-600/15 to-blue-600/20 transition-all duration-300 ${orbState.ring}`}>
+            <div className="shrink-0 border-b border-purple-500/15 px-3 sm:px-5 py-3 flex flex-col items-center gap-2 text-center max-h-[45%] overflow-y-auto">
+              <div className={`relative grid h-24 w-24 sm:h-32 sm:w-32 lg:h-36 lg:w-36 shrink-0 place-items-center rounded-full border-4 bg-gradient-to-br from-purple-600/20 via-indigo-600/15 to-blue-600/20 transition-all duration-300 ${orbState.ring}`}>
                 <Robot
-                  size={124}
+                  size={84}
                   className={
                     stage === 'speaking'
-                      ? 'drop-shadow-[0_0_24px_rgba(168,85,247,0.85)] animate-bounce [animation-duration:1.4s]'
+                      ? 'sm:w-[116px] sm:h-[116px] drop-shadow-[0_0_24px_rgba(168,85,247,0.85)] animate-bounce [animation-duration:1.4s]'
                       : stage === 'thinking'
-                      ? 'drop-shadow-[0_0_22px_rgba(99,102,241,0.8)] opacity-90'
+                      ? 'sm:w-[116px] sm:h-[116px] drop-shadow-[0_0_22px_rgba(99,102,241,0.8)] opacity-90'
                       : stage === 'listening'
-                      ? 'drop-shadow-[0_0_22px_rgba(16,185,129,0.75)]'
+                      ? 'sm:w-[116px] sm:h-[116px] drop-shadow-[0_0_22px_rgba(16,185,129,0.75)]'
                       : stage === 'redirect'
-                      ? 'drop-shadow-[0_0_22px_rgba(245,158,11,0.85)]'
-                      : 'opacity-85'
+                      ? 'sm:w-[116px] sm:h-[116px] drop-shadow-[0_0_22px_rgba(245,158,11,0.85)]'
+                      : 'sm:w-[116px] sm:h-[116px] opacity-85'
                   }
                 />
                 <span className={`absolute bottom-0 right-1 grid h-8 w-8 place-items-center rounded-full border-2 shadow-lg bg-slate-900/95 ${
@@ -1060,6 +1135,47 @@ export default function InterviewSession() {
                 </div>
               )}
             </div>
+
+            {/* Smart Intro Gate Banner: Repeat Intro / Skip Intro */}
+            {introRetryRequired && (
+              <div className="shrink-0 border-t border-amber-500/35 bg-amber-500/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 text-xs text-amber-500 font-semibold min-w-0">
+                  <AlertTriangle size={15} className="shrink-0" />
+                  <span>That wasn&apos;t an appropriate introduction. Repeat your intro or skip straight to technical questions.</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleRepeatQuestion}
+                    disabled={stage === 'thinking'}
+                    className="btn-ghost inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 px-3.5 py-1.5 text-[11px] font-bold text-amber-500 disabled:opacity-50"
+                  >
+                    <RotateCcw size={13} />
+                    <span>Repeat Intro</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSkipIntro}
+                    disabled={stage === 'thinking'}
+                    className="btn-grad keep-white inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[11px] font-bold disabled:opacity-50"
+                    style={{ color: '#ffffff' }}
+                  >
+                    <CheckCircle2 size={13} />
+                    <span>Skip Intro</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Off-Topic Warning Banner (unrelated questions / chatter) */}
+            {!introRetryRequired && offTopicWarningCount > 0 && latestEval?.responseClassification === 'OFF_TOPIC' && (
+              <div className="shrink-0 border-t border-rose-500/35 bg-rose-500/10 px-4 py-2 flex items-center justify-center gap-2 text-xs font-semibold text-rose-500">
+                <AlertTriangle size={14} className="shrink-0" />
+                <span>
+                  Warning {offTopicWarningCount}/3 — Please stop unrelated questions and stay focused on the interview.
+                </span>
+              </div>
+            )}
 
             {/* Pinned Live Spoken Caption — ALWAYS visible right above controls (NO scrolling needed!) */}
             {(stage === 'listening' || liveCaption) && (
@@ -1279,6 +1395,27 @@ export default function InterviewSession() {
           </div>
           <p className="text-[10px] text-slate-400 leading-relaxed pt-1">
             Practice readiness reflects observed session evidence only — not actual hiring probability.
+          </p>
+        </div>
+
+        {/* Live Rolling Session Summary persisted in MySQL (overwritten each turn) */}
+        <div className="card rounded-3xl p-4 space-y-2 text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-white flex items-center gap-1.5">
+              <History size={13} className="text-indigo-400" />
+              <span>Session Memory (DB)</span>
+            </span>
+            {offTopicWarningCount > 0 && (
+              <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[9px] font-bold text-rose-500">
+                Warnings: {offTopicWarningCount}/3
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            {rollingSummary || 'Session summary updates automatically after every valid answer and carries forward into the next question.'}
+          </p>
+          <p className="text-[9px] text-slate-500">
+            Stored in MySQL • Powered by Ollama <strong className="text-emerald-500">qwen3:4b</strong>
           </p>
         </div>
       </aside>

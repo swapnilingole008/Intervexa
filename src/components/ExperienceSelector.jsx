@@ -54,10 +54,17 @@ export default function ExperienceSelector({ value, onChange }) {
               >
                 <div
                   className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl transition-transform duration-200 group-hover:scale-105 ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'border border-purple-400/20 bg-purple-950/40 text-purple-400'
+                    isSelected ? 'bg-white/20 text-white' : 'border'
                   }`}
+                  style={
+                    isSelected
+                      ? undefined
+                      : {
+                          background: 'var(--tile-bg)',
+                          borderColor: 'var(--tile-border)',
+                          color: 'var(--tile-text)',
+                        }
+                  }
                 >
                   <Icon size={22} strokeWidth={1.8} />
                 </div>
@@ -77,8 +84,8 @@ export default function ExperienceSelector({ value, onChange }) {
                 </div>
 
                 {isSelected ? (
-                  <span className="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-white text-purple-700 shadow-md">
-                    <Check size={14} strokeWidth={3} />
+                  <span className="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-white shadow-md">
+                    <Check size={14} strokeWidth={3} style={{ color: '#6d28d9' }} />
                   </span>
                 ) : (
                   <span className="absolute right-3 top-3 h-5 w-5 rounded-full border border-purple-400/30 transition-colors group-hover:border-purple-400" />

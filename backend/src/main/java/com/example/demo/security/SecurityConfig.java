@@ -45,7 +45,8 @@ public class SecurityConfig {
                                 "/api/auth/verify-signup-otp",
                                 "/api/auth/resend-otp",
                                 "/api/auth/login-otp/**",
-                                "/api/auth/forgot-password"
+                                "/api/auth/forgot-password",
+                                "/api/auth/forgot-password/**"
                         ).permitAll()
                         .requestMatchers("/api/public/**").permitAll()
                         .requestMatchers("/error").permitAll()

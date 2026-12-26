@@ -90,27 +90,42 @@ export default function SignUp() {
         await verifySignupOtp(form.email.trim(), code)
         nav('/dashboard', { replace: true })
       } catch (err) {
-        setError(err.message || 'Invalid or expired verification code.')
+        const msg = err.message || 'Invalid or expired verification code.'
+        setError(msg)
+        if (err.status === 429 || /maximum\s*5|too many|0 attempt/i.test(msg)) {
+          setTimeout(() => nav('/', { replace: true }), 1400)
+        }
       } finally {
         setLoading(false)
       }
       return
     }
 
-    if (!/^[a-zA-Z ]+$/.test(form.name.trim())) {
-      setError('Full name should contain only letters and spaces.')
+    const nameVal = form.name.trim()
+    const emailVal = form.email.trim()
+    const branchVal = form.branch.trim()
+    const collegeVal = form.college.trim()
+    const strictEmail = /^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]{0,62}[a-zA-Z0-9])?@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}$/
+    const hasTwoLetters = (s) => s.replace(/[^a-zA-Z]/g, '').length >= 2
+
+    if (!/^[a-zA-Z][a-zA-Z\s.'-]{1,60}$/.test(nameVal) || !hasTwoLetters(nameVal)) {
+      setError('Please enter a valid full name using letters only (e.g., Alex Johnson).')
       return
     }
-    if (form.name.trim().length < 2) {
-      setError('Full name must be at least 2 characters.')
+    if (!strictEmail.test(emailVal)) {
+      setError('Please enter a valid email address (e.g., name@gmail.com). Symbols like ####@gmail.com are not allowed.')
       return
     }
-    if (!form.email.trim().includes('@')) {
-      setError('Please enter a valid email address.')
+    if (branchVal && (!/^[a-zA-Z0-9\s.,'&()/-]{2,100}$/.test(branchVal) || !hasTwoLetters(branchVal))) {
+      setError('Please enter a valid branch / specialization (at least 2 letters, no invalid symbols like #).')
       return
     }
-    if (form.password.length < 6) {
-      setError('Password must be at least 6 characters long.')
+    if (collegeVal && (!/^[a-zA-Z0-9\s.,'&()/-]{2,100}$/.test(collegeVal) || !hasTwoLetters(collegeVal))) {
+      setError('Please enter a valid college / organization name (at least 2 letters, no invalid symbols like #).')
+      return
+    }
+    if (!/^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{6,}$/.test(form.password)) {
+      setError('Password must be at least 6 characters with 1 uppercase letter, 1 number, and 1 special symbol (e.g., Abc@123).')
       return
     }
     if (form.password !== form.confirmPassword) {
@@ -167,7 +182,7 @@ export default function SignUp() {
           }}
       >
         {/* Top Bar */}
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between">
+        <div className="mx-auto flex w-full max-w-[1520px] items-center justify-between px-1 sm:px-4">
           <Link
               to="/"
               className="btn-ghost inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold"
@@ -185,27 +200,39 @@ export default function SignUp() {
           </button>
         </div>
 
-        {/* Split Layout: Left Project Visual / Right Sign Up Card */}
-        <div className="mx-auto my-6 grid w-full max-w-6xl flex-1 grid-cols-1 items-center gap-8 md:grid-cols-2 lg:gap-12">
-          {/* Left Half: Landing Page Robot Illustration */}
-          <div className="hidden md:flex flex-col items-center justify-center text-center px-4">
-            <div className="relative flex flex-col items-center">
-              <div className="pointer-events-none absolute inset-0 -z-10 m-auto h-64 w-64 rounded-full bg-purple-600/20 blur-3xl" />
-              <Robot laptop size={320} className="drop-shadow-[0_18px_32px_rgba(0,0,0,0.3)]" />
-              <span className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-purple-500/25 bg-purple-500/10 px-3 py-1 text-[11px] font-semibold text-purple-400">
+        {/* Split Layout: Spacious centered card on Mobile & Tablet, Full-Width Split on Desktop (lg+) */}
+        <div className="mx-auto my-6 grid w-full max-w-[1520px] flex-1 grid-cols-1 items-center gap-8 px-1 sm:px-4 lg:grid-cols-12 lg:gap-12">
+          {/* Left Half: Brand Showcase + Robot Illustration */}
+          <div className="hidden lg:flex lg:col-span-6 flex-col items-center justify-center text-center px-6">
+            <div className="relative flex w-full max-w-xl flex-col items-center">
+              <div className="pointer-events-none absolute inset-0 -z-10 m-auto h-72 w-72 rounded-full bg-purple-600/20 blur-3xl" />
+              <Robot laptop size={330} className="drop-shadow-[0_18px_32px_rgba(0,0,0,0.3)]" />
+              <span className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-purple-500/25 bg-purple-500/10 px-3.5 py-1 text-xs font-semibold text-purple-400">
                 Intervexa AI Studio
               </span>
-              <h2 className="mt-3 text-xl font-black tracking-tight text-white">
+              <h2 className="mt-3 text-3xl font-black tracking-tight text-white">
                 AI-Powered Technical Interview &amp; Coding Arena
               </h2>
-              <p className="mt-1.5 max-w-md text-xs text-slate-400">
-                Practice live algorithmic problems, simulate AI interviews &amp; track your readiness.
+              <p className="mt-2 max-w-lg text-sm text-slate-400 leading-relaxed">
+                Create your free account to unlock adaptive voice mock interviews, company-calibrated prep, and detailed PDF scorecards.
               </p>
+              <div className="mt-6 grid w-full grid-cols-3 gap-3 text-left">
+                {[
+                  { title: 'Live Voice AI', desc: 'Adaptive AI mock rounds with session memory' },
+                  { title: '4-Language IDE', desc: 'Java, Python, C++ & JS with Monaco editor' },
+                  { title: 'Verified Auth', desc: 'BCrypt hashing & SMTP OTP protection' },
+                ].map((f) => (
+                  <div key={f.title} className="card rounded-2xl p-3.5 border border-purple-500/15">
+                    <div className="text-xs font-bold text-white">{f.title}</div>
+                    <p className="mt-1 text-[11px] text-slate-400 leading-snug">{f.desc}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
           {/* Right Half: Main Sign Up Card */}
-          <div className="mx-auto w-full max-w-lg md:ml-auto">
+          <div className="mx-auto w-full max-w-xl lg:col-span-6 lg:ml-auto">
             <div className="card relative w-full overflow-hidden rounded-3xl p-7 sm:p-9 shadow-2xl">
             <div className="pointer-events-none absolute -left-16 -top-16 h-44 w-44 rounded-full bg-indigo-600/20 blur-3xl" />
 
@@ -394,7 +421,7 @@ export default function SignUp() {
                         required
                         value={form.password}
                         onChange={(e) => setForm({ ...form, password: e.target.value })}
-                        placeholder="Min 6 characters"
+                        placeholder="6+ chars, A-Z, 0-9, symbol"
                         className="w-full rounded-xl border py-2.5 pl-10 pr-9 text-xs outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-400/25"
                         style={{
                           background: 'var(--input-bg)',

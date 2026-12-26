@@ -1,6 +1,6 @@
-export function LogoMark({ size = 48 }) {
+export function LogoMark({ size = 40 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden className="shrink-0">
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden className="shrink-0 sm:w-12 sm:h-12">
       <defs>
         <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#a855f7" />
@@ -18,13 +18,13 @@ export function LogoMark({ size = 48 }) {
 
 export default function Logo() {
   return (
-    <div className="flex items-center gap-2.5">
+    <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
       <LogoMark />
       <div className="leading-tight">
-        <div className="text-[20px] font-black tracking-tight text-white [data-theme='light']_:text-purple-950">
+        <div className="whitespace-nowrap text-base sm:text-[20px] font-black tracking-tight text-white [data-theme='light']_:text-purple-950">
           Intervexa <span className="text-purple-500">AI</span>
         </div>
-        <div className="text-[10px] font-semibold text-slate-300 [data-theme='light']_:text-purple-700/80">
+        <div className="hidden sm:block whitespace-nowrap text-[10px] font-semibold text-slate-300 [data-theme='light']_:text-purple-700/80">
           Interview. Improve. Excel.
         </div>
       </div>

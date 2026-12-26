@@ -114,11 +114,12 @@ public class ProfileService {
     public void changePassword(User user, String currentPassword, String newPassword) {
         if (!verifyCurrentPassword(user, currentPassword)) {
             throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.UNAUTHORIZED, "Current password is incorrect.");
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "Current password is incorrect.");
         }
-        if (newPassword == null || newPassword.length() < 6) {
+        if (newPassword == null || !newPassword.matches("^(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z0-9]).{6,}$")) {
             throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.BAD_REQUEST, "New password must be at least 6 characters.");
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "Password must be at least 6 characters and include at least 1 uppercase letter, 1 number, and 1 special symbol (e.g., Abc@123).");
         }
         if (cryptoService.verifyPassword(newPassword, user.getPasswordHash())) {
             throw new org.springframework.web.server.ResponseStatusException(

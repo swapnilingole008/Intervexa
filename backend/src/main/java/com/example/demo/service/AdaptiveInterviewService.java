@@ -12,14 +12,13 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Intelligent Adaptive AI Interview Engine tuned for local Ollama qwen3:1.7b (8
- * GB RAM).
- * Separates:
- * 1) Response classification (never treats "I don't know" as off-topic!)
- * 2) Prerequisite/knowledge-gap detection & difficulty stepping
- * 3) Type-specific weighted evaluation rubrics
- * 4) Dual interview modes (LEARNING/Practice mentor vs ASSESSMENT evaluator)
- * 5) Compact-context question generation & adaptive follow-up orchestration
+ * Intelligent Adaptive AI Interview Engine tuned for local Ollama qwen3:4b.
+ * Uses Qwen3 4B's stronger reasoning and instruction-following to provide:
+ * 1) Strict Introduction Gate with Repeat Intro / Skip Intro flow
+ * 2) Cumulative Rolling Session Summary (persisted in MySQL, replaced every turn)
+ * 3) Strict Off-Topic / Irrelevant Question Detection & Escalating Warnings
+ * 4) Prerequisite/knowledge-gap detection & difficulty stepping
+ * 5) Type-specific weighted evaluation rubrics
  */
 @Service
 public class AdaptiveInterviewService {
@@ -50,6 +49,14 @@ public class AdaptiveInterviewService {
 
     private static final Pattern TOPIC_SWITCH_PATTERN = Pattern.compile(
             "\\b(ask\\s+(me\\s+)?(about|on|base[d]?\\s+on)|can\\s+we\\s+(switch|move|keep|talk|focus|ask)|instead\\s+of\\s+(ai|this|system)|prefer\\s+to\\s+talk\\s+about|other\\s+(related\\s+)?skill|change\\s+the\\s+topic)\\b",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern GREETING_ONLY_INTRO = Pattern.compile(
+            "^(hi|hello|hey|good\\s+morning|good\\s+afternoon|good\\s+evening|testing|test|mic\\s+test|hello\\s+there|hey\\s+there|yes|no|okay|ok|fine|nothing|nope|sure)[!.\\s]*$",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern OFF_TOPIC_FAST_PATTERN = Pattern.compile(
+            "\\b(cricket|football|soccer|ipl|fifa|world\\s*cup|ind\\s*vs\\s*pak|india\\s*vs\\s*pakistan|match\\s+score|who\\s+won|kohli|rohit|dhoni|messi|ronaldo|bollywood|hollywood|movie|cinema|netflix|youtube\\s+video|song|music|lyrics|weather|forecast|temperature|recipe|cook|biryani|pizza|burger|politics|election|prime\\s+minister|president|horoscope|astrology|tell\\s+me\\s+a\\s+joke|crack\\s+a\\s+joke|write\\s+a\\s+poem|poem\\s+about|girlfriend|boyfriend|stock\\s+price|bitcoin\\s+price|crypto\\s+price)\\b",
             Pattern.CASE_INSENSITIVE);
 
     private static final List<String> SWITCHABLE_TOPICS = List.of(
@@ -271,7 +278,7 @@ public class AdaptiveInterviewService {
         }
 
         try {
-            Map<String, Object> json = ollama.chatJson(system, user.toString(), 0.55, 320);
+            Map<String, Object> json = ollama.chatJson(system, user.toString(), 0.45, 360);
             String qText = nonBlank(json.get("questionText"), "");
             if (!qText.isEmpty()) {
                 return Map.of(
@@ -361,6 +368,54 @@ public class AdaptiveInterviewService {
                 knowledgeProfile, recentTurns, validTurnNumber, maxTurns, null);
     }
 
+    /**
+     * Skips the introduction gracefully (when the candidate clicks "Skip Intro")
+     * and jumps straight to the first technical / resume-based question while seeding the rolling summary.
+     */
+    public Map<String, Object> buildSkipIntroResult(
+            String company,
+            String jobRole,
+            String interviewType,
+            String experience,
+            String sessionMode,
+            DifficultyLevel currentDifficulty,
+            String technologies,
+            Map<String, Object> knowledgeProfile,
+            String resumeRagContext,
+            Map<String, String> resumeFallbackOpener) {
+        boolean isLearningMode = !"ASSESSMENT".equalsIgnoreCase(sessionMode);
+        boolean hasResumeCtx = resumeRagContext != null && !resumeRagContext.isBlank();
+
+        Map<String, String> q = generateOpeningQuestion(
+                company, jobRole, interviewType, experience, currentDifficulty.name(),
+                technologies, sessionMode, hasResumeCtx ? resumeRagContext : null,
+                null, resumeFallbackOpener);
+
+        String nextQ = nonBlank(q.get("questionText"),
+                hasResumeCtx ? "Walk me through the main project on your resume and the technologies you used."
+                        : "Can you explain one core technical concept from your target skills with a simple example?");
+        String nextTopic = nonBlank(q.get("topic"), hasResumeCtx ? "Resume Project Walkthrough" : nonBlank(interviewType, "Technical"));
+        String nextQType = nonBlank(q.get("questionType"), hasResumeCtx ? "Resume Project" : nonBlank(interviewType, "Technical"));
+        String nextSource = nonBlank(q.get("questionSource"), hasResumeCtx ? "RESUME_RAG" : "AI_GENERATED_COMPANY_STYLE");
+        String nextExpected = nonBlank(q.get("expectedConcepts"), "Core concept, practical example");
+        addAskedQuestion(knowledgeProfile, nextQ);
+
+        String aiReply = "No problem at all — let's skip the introduction and move straight into your first question.";
+        String seededSummary = "Interview for " + nonBlank(company, "Intervexa") + " (" + nonBlank(jobRole, "Software Engineer")
+                + "). Candidate skipped the introduction. Starting directly with " + nextTopic + ".";
+
+        Map<String, Object> eval = buildEvalMap(
+                null, null, null, null, null, CLS_UNKNOWN,
+                "Introduction skipped — not penalized. Moving directly to your first question.",
+                "Candidate opted to skip the warm-up introduction.",
+                "None", "None", "None",
+                aiReply, EvaluationDecision.MOVE_TOPIC.name(), getWeightsForQuestionType(nextQType), false);
+
+        return buildTurnResult(eval, aiReply, isLearningMode, false, "", nextQ,
+                nextTopic, nextQType, nextExpected, currentDifficulty, nextSource,
+                false, knowledgeProfile, "adaptive:skip-intro", seededSummary, false);
+    }
+
     public Map<String, Object> processAdaptiveTurn(
             String company,
             String jobRole,
@@ -377,9 +432,33 @@ public class AdaptiveInterviewService {
             int validTurnNumber,
             int maxTurns,
             String resumeRagContext) {
+        return processAdaptiveTurn(
+                company, jobRole, interviewType, sessionMode, currentDifficulty,
+                questionText, questionTopic, questionType, expectedConcepts, candidateAnswer,
+                knowledgeProfile, recentTurns, validTurnNumber, maxTurns, resumeRagContext, null);
+    }
+
+    public Map<String, Object> processAdaptiveTurn(
+            String company,
+            String jobRole,
+            String interviewType,
+            String sessionMode,
+            DifficultyLevel currentDifficulty,
+            String questionText,
+            String questionTopic,
+            String questionType,
+            String expectedConcepts,
+            String candidateAnswer,
+            Map<String, Object> knowledgeProfile,
+            List<Map<String, String>> recentTurns,
+            int validTurnNumber,
+            int maxTurns,
+            String resumeRagContext,
+            String previousRollingSummary) {
         boolean isLearningMode = !"ASSESSMENT".equalsIgnoreCase(sessionMode);
         boolean hasResumeCtx = resumeRagContext != null && !resumeRagContext.isBlank();
         String ans = safe(candidateAnswer).trim();
+        String prevSummary = safe(previousRollingSummary).trim();
         Map<String, Double> weights = getWeightsForQuestionType(questionType);
 
         // Extract any technologies/topics the candidate explicitly says they know (e.g.
@@ -391,6 +470,7 @@ public class AdaptiveInterviewService {
         boolean matchesPushback = PUSHBACK_PATTERN.matcher(ans).find();
         boolean matchesMeta = META_QUESTION_PATTERN.matcher(ans).find();
         boolean matchesTopicSwitch = TOPIC_SWITCH_PATTERN.matcher(ans).find();
+        boolean matchesOffTopicFast = OFF_TOPIC_FAST_PATTERN.matcher(ans).find();
         int wordCount = ans.isEmpty() ? 0 : ans.split("\\s+").length;
         boolean shouldWrapUp = validTurnNumber >= maxTurns;
         boolean isIntroTurn = questionTopic != null && questionTopic.toLowerCase(Locale.ROOT).contains("introduction");
@@ -398,6 +478,29 @@ public class AdaptiveInterviewService {
         // Track asked questions inside knowledgeProfile so AI never repeats a question
         addAskedQuestion(knowledgeProfile, questionText);
         List<String> askedQuestions = getAskedQuestions(knowledgeProfile);
+
+        // ============================================================
+        // PATH 00: Strict Intro Gate fast guard (random/greeting-only/off-topic intro)
+        // Offers Repeat Intro & Skip Intro buttons without advancing turn count!
+        // ============================================================
+        if (isIntroTurn && !matchesUnknown && isObviouslyBadIntro(ans, wordCount, matchesOffTopicFast)) {
+            int warnCount = matchesOffTopicFast ? incrementOffTopicWarning(knowledgeProfile) : getOffTopicWarningCount(knowledgeProfile);
+            String aiReply = matchesOffTopicFast
+                    ? "Warning " + warnCount + "/3: That is not related to the interview introduction. Please briefly introduce yourself, or use Repeat Intro or Skip Intro below."
+                    : "That doesn't seem like a complete introduction yet. Please briefly share your name, background, and technical skills — or use Repeat Intro or Skip Intro below.";
+            Map<String, Object> eval = buildEvalMap(
+                    null, null, 20.0, null, null, matchesOffTopicFast ? CLS_OFF_TOPIC : CLS_NEEDS_CLARIFICATION,
+                    "Please introduce your background, skills, or a key project — or click Skip Intro to start technical questions right away.",
+                    "Introduction gate kept Q1 active because the response did not contain a valid self-introduction.",
+                    "Name/background, core skills, key project or experience",
+                    "None",
+                    matchesOffTopicFast ? "Unrelated chatter during introduction" : "Incomplete introduction",
+                    aiReply, EvaluationDecision.CLARIFY.name(), weights, true);
+            return buildTurnResult(eval, aiReply, isLearningMode, true, "", "",
+                    nonBlank(questionTopic, "Introduction & Warm-Up"), nonBlank(questionType, "HR / Behavioral"),
+                    nonBlank(expectedConcepts, "Name/background, core skills, key project"), currentDifficulty,
+                    "INTERVIEW_INTRO", false, knowledgeProfile, "adaptive:intro-gate", prevSummary, true);
+        }
 
         // ============================================================
         // PATH 0A: Candidate asks "which question should I answer?" (meta clarification)
@@ -414,7 +517,7 @@ public class AdaptiveInterviewService {
             return buildTurnResult(eval, aiReply, isLearningMode, false, "", singleQ,
                     nonBlank(questionTopic, interviewType), nonBlank(questionType, "Technical"),
                     nonBlank(expectedConcepts, "Clear single-topic answer"), currentDifficulty,
-                    "ADAPTIVE_FOLLOW_UP", false, knowledgeProfile, "adaptive:single-question-clarify");
+                    "ADAPTIVE_FOLLOW_UP", false, knowledgeProfile, "adaptive:single-question-clarify", prevSummary, false);
         }
 
         // ============================================================
@@ -429,6 +532,7 @@ public class AdaptiveInterviewService {
                 String nextQ = shouldWrapUp ? "" : buildSkillSwitchQuestion(requestedSkill, askedQuestions);
                 if (!nextQ.isEmpty()) addAskedQuestion(knowledgeProfile, nextQ);
                 String aiReply = "Of course! Let's switch our focus to " + requestedSkill + ".";
+                String updatedSummary = mergeSummary(prevSummary, "Candidate requested switching focus to " + requestedSkill + ".");
                 Map<String, Object> eval = buildEvalMap(
                         null, null, 100.0, null, null, CLS_NEEDS_CLARIFICATION,
                         "Topic switched to " + requestedSkill + " as requested — not penalized as off-topic.",
@@ -437,7 +541,7 @@ public class AdaptiveInterviewService {
                 return buildTurnResult(eval, aiReply, isLearningMode, false, "", nextQ,
                         nextTopic, "Technical", requestedSkill + " fundamentals & practical usage",
                         currentDifficulty, hasResumeCtx ? "RESUME_RAG" : "ADAPTIVE_FOLLOW_UP",
-                        shouldWrapUp, knowledgeProfile, "adaptive:topic-switch");
+                        shouldWrapUp, knowledgeProfile, "adaptive:topic-switch", updatedSummary, false);
             }
         }
 
@@ -452,6 +556,7 @@ public class AdaptiveInterviewService {
                     : pickNextProgressionQuestion(hasResumeCtx, resumeRagContext, askedQuestions, knowledgeProfile);
             if (!nextQ.isEmpty())
                 addAskedQuestion(knowledgeProfile, nextQ);
+            String updatedSummary = mergeSummary(prevSummary, "Moved past already-discussed topic into " + nextTopic + ".");
 
             Map<String, Object> eval = buildEvalMap(
                     null, null, 100.0, null, null, CLS_NEEDS_CLARIFICATION,
@@ -465,19 +570,46 @@ public class AdaptiveInterviewService {
                     nextTopic, hasResumeCtx ? "Resume Project" : "Technical",
                     "Architecture, tools used, concrete technical decisions", currentDifficulty,
                     hasResumeCtx ? "RESUME_RAG" : "ADAPTIVE_FOLLOW_UP",
-                    shouldWrapUp, knowledgeProfile, "adaptive:anti-repeat-pivot");
+                    shouldWrapUp, knowledgeProfile, "adaptive:anti-repeat-pivot", updatedSummary, false);
+        }
+
+        // ============================================================
+        // PATH 0D: Fast deterministic off-topic warning mid-interview
+        // (sports, weather, movies, jokes, poems, etc. — never advance turn!)
+        // ============================================================
+        if (!isIntroTurn && matchesOffTopicFast && !matchesUnknown) {
+            int warnCount = incrementOffTopicWarning(knowledgeProfile);
+            String aiReply = buildOffTopicWarningReply(warnCount, questionText);
+            Map<String, Object> eval = buildEvalMap(
+                    0.0, 0.0, 0.0, 0.0, 0.0, CLS_OFF_TOPIC,
+                    "Warning " + warnCount + "/3: That question/comment is unrelated to your interview. Please stay focused on the active question.",
+                    "Deterministic off-topic guard stopped unrelated chatter before advancing the session.",
+                    nonBlank(expectedConcepts, questionTopic),
+                    "None",
+                    "Off-topic / unrelated question",
+                    aiReply, EvaluationDecision.CLARIFY.name(), weights, true);
+            return buildTurnResult(eval, aiReply, isLearningMode, true, "", "",
+                    nonBlank(questionTopic, interviewType), "Redirect",
+                    nonBlank(expectedConcepts, "On-topic answer"), currentDifficulty,
+                    "ADAPTIVE_FOLLOW_UP", false, knowledgeProfile, "guard:off-topic-warning", prevSummary, false);
         }
 
         // ============================================================
         // PATH 1: Legitimate "I don't know" / "I am confused" / Request explanation
         // ============================================================
         if (matchesUnknown || matchesConfusion) {
+            if (isIntroTurn) {
+                return buildSkipIntroResult(company, jobRole, interviewType, "Fresher", sessionMode,
+                        currentDifficulty, "", knowledgeProfile, resumeRagContext, null);
+            }
             String classification = matchesConfusion && !matchesUnknown ? CLS_CONFUSION : CLS_UNKNOWN;
             addUnique(knowledgeProfile, "unknownConcepts", nonBlank(questionTopic, "Current Topic"));
             addUnique(knowledgeProfile, "revisionTopics", nonBlank(questionTopic, "Current Topic"));
             DifficultyLevel nextDiff = stepDown(currentDifficulty);
 
             PrerequisiteStep step = findPrerequisiteStep(questionTopic, questionText, knowledgeProfile);
+            String updatedSummary = mergeSummary(prevSummary,
+                    "Gap noted on " + nonBlank(questionTopic, "current topic") + " (candidate asked for basics/explanation). Stepping to " + step.nextSimpleTopic() + ".");
 
             if (!isLearningMode) {
                 // ASSESSMENT MODE: do NOT reveal answer, mark accurately as unanswered, move to
@@ -499,7 +631,7 @@ public class AdaptiveInterviewService {
                         aiReply, EvaluationDecision.MOVE_TOPIC.name(), weights, false);
                 return buildTurnResult(eval, aiReply, isLearningMode, false, "", nextQ,
                         step.nextSimpleTopic(), "Foundational", step.expectedConcepts(), nextDiff,
-                        "CURATED_TOPIC", shouldWrapUp, knowledgeProfile, "adaptive:assessment-unknown");
+                        "CURATED_TOPIC", shouldWrapUp, knowledgeProfile, "adaptive:assessment-unknown", updatedSummary, false);
             }
 
             // LEARNING MODE: empathetic mentor explanation + practical example + simpler
@@ -522,44 +654,46 @@ public class AdaptiveInterviewService {
             return buildTurnResult(eval, aiReply, true, false, explanation, nextQ,
                     nextTopic, "Foundational", mentor.get("expectedConcepts"), nextDiff,
                     mentor.getOrDefault("source", "AI_GENERATED_COMPANY_STYLE"), shouldWrapUp, knowledgeProfile,
-                    mentor.getOrDefault("modelSource", "adaptive:learning-mentor"));
+                    mentor.getOrDefault("modelSource", "adaptive:learning-mentor"), updatedSummary, false);
         }
 
         // ============================================================
-        // PATH 2: Evaluate actual attempt via Ollama qwen3:1.7b (last 4 turns context!)
+        // PATH 2: Evaluate actual attempt via Ollama qwen3:4b + Rolling Summary!
         // ============================================================
         StringBuilder compactHistory = new StringBuilder();
         if (recentTurns != null && !recentTurns.isEmpty()) {
-            int start = Math.max(0, recentTurns.size() - 4);
+            int start = Math.max(0, recentTurns.size() - 2);
             for (int i = start; i < recentTurns.size(); i++) {
                 Map<String, String> h = recentTurns.get(i);
-                compactHistory.append("T").append(i + 1).append(" Q: ").append(truncate(safe(h.get("question")), 160))
-                        .append(" | A: ").append(truncate(safe(h.get("answer")), 220)).append("\n");
+                compactHistory.append("Last T").append(i + 1).append(" Q: ").append(truncate(safe(h.get("question")), 140))
+                        .append(" | A: ").append(truncate(safe(h.get("answer")), 160)).append("\n");
             }
         }
 
         String progressionRule = isIntroTurn
                 ? (hasResumeCtx
-                        ? "This was the warm-up intro. In aiReply, welcome them warmly using 1 detail they shared (NO question in aiReply!). In nextQuestion, ask ONE clear question about a SPECIFIC project or skill from their Resume Excerpts below."
-                        : "This was the warm-up intro. Welcome them warmly in aiReply (NO question in aiReply!). In nextQuestion, ask ONE clear level-appropriate technical question on their stated skills.")
-                : "Progress forward using the prior chat — NEVER re-ask the same question with synonyms (e.g. don't ask 'main goal' then 'primary objective'). Move along: overview -> tech stack/architecture -> database/API -> challenge/bug solved -> edge cases/scaling.";
+                        ? "INTRO TURN CHECK: First set \"introAppropriate\": true ONLY if the candidate genuinely introduces themselves (name/study/role/skills/projects). Set \"introAppropriate\": false if it is random, unrelated, rude, or not a self-introduction (and leave nextQuestion empty). If appropriate, warmly greet them in aiReply (NO question marks!) and put ONE clear question about a SPECIFIC project or skill from their Resume Excerpts in nextQuestion."
+                        : "INTRO TURN CHECK: First set \"introAppropriate\": true ONLY if the candidate genuinely introduces themselves (name/study/role/skills/projects). Set \"introAppropriate\": false if it is random, unrelated, rude, or not a self-introduction (and leave nextQuestion empty). If appropriate, warmly greet them in aiReply (NO question marks!) and put ONE clear level-appropriate question on their skills in nextQuestion.")
+                : "Set \"introAppropriate\": true. Use Session Summary So Far to progress naturally — NEVER repeat or paraphrase a covered question. Move forward: overview -> tech stack/architecture -> database/API -> challenge/bug solved -> edge cases/scaling.";
 
         String system = """
-                Strict, friendly senior interviewer at %s (%s mode, %s).
+                Strict, perceptive senior interviewer at %s (%s mode, %s).
                 Rules:
-                1. Be tolerant of minor speech-to-text typos (e.g. "equi" for AQI, "wave" for web, "rack" for RAG, "bleed learn" for project name).
-                2. CRITICAL: Ask EXACTLY ONE question per turn!
-                   - "aiReply" MUST be 1 short acknowledgment/reaction sentence ONLY — NEVER include a "?" or ask a question inside "aiReply"!
-                   - "nextQuestion" holds the ONLY question you ask (leave empty if OFF_TOPIC or FINAL turn).
-                3. Detect WRONG, unrelated, random, or empty answers strictly:
-                   - Completely unrelated chatter/jokes/greetings mid-interview -> OFF_TOPIC (correctness 0-15, relevance 0-25, nextQuestion "").
-                   - Factually wrong answer -> INCORRECT (correctness 15-40).
-                   - Too short (<6 words without technical terms) or vague -> NEEDS_CLARIFICATION (correctness 20-45).
+                1. Tolerate minor speech-to-text typos (e.g. "equi" for AQI, "wave" for web, "rack" for RAG, "perceiving" for pursuing).
+                2. Ask EXACTLY ONE question per turn:
+                   - "aiReply" MUST be 1-2 short reaction/acknowledgment sentences ONLY — NEVER include a "?" or ask a question inside "aiReply"!
+                   - "nextQuestion" holds the ONLY question you ask (leave empty if OFF_TOPIC, introAppropriate=false, or FINAL turn).
+                3. STRICT OFF-TOPIC & UNRELATED QUESTION DETECTION:
+                   - If the candidate asks an unrelated question (sports, cricket, movies, weather, politics, jokes, poems, general trivia, mic test, random chatter) OR gives completely irrelevant content -> set classification "OFF_TOPIC", correctnessScore 0, relevanceScore 0-15, nextQuestion "".
+                   - Factually wrong technical answer -> "INCORRECT" (correctness 10-40).
+                   - Too vague or tiny (<7 words without technical terms) -> "NEEDS_CLARIFICATION" (correctness 20-45).
                    - Honest "I don't know" / confusion / skill switch requests are NEVER OFF_TOPIC.
                 4. %s
-                5. Leave "explanationText" EMPTY unless teaching a technical concept with a simple real-world analogy. Never put criticism inside explanationText.
-                6. Return 1 compact JSON object only:
-                {"classification":"CORRECT|PARTIALLY_CORRECT|INCORRECT|NEEDS_CLARIFICATION|OFF_TOPIC|CONCEPTUAL_CONFUSION","correctnessScore":75,"conceptualScore":75,"relevanceScore":85,"clarityScore":80,"feedback":"","missingConcepts":"","detectedGaps":"","decision":"ASK_DEEPER|CLARIFY|GIVE_HINT|MOVE_TOPIC","explanationText":"","aiReply":"","nextQuestion":"","nextTopic":"","expectedConcepts":""}
+                5. ROLLING SESSION SUMMARY: Produce "newSummary" as 1-3 short plain-prose sentences (max 450 chars) that REPLACES the previous summary by merging old facts + what the candidate just demonstrated: name/background, skills/projects, strengths, weak gaps, and topics covered. Do NOT copy labels like "Current Q:" or quote the raw transcript verbatim. If OFF_TOPIC or introAppropriate=false, copy the previous summary unchanged.
+                6. ALWAYS fill non-empty "aiReply" (no question marks!) AND non-empty "nextQuestion" (unless OFF_TOPIC, introAppropriate=false, or FINAL turn).
+                7. Leave "explanationText" EMPTY unless teaching a technical concept with a simple real-world analogy. Never put rubric criticism in explanationText.
+                8. Return 1 valid JSON object only (example format, replace with actual values for this turn):
+                {"introAppropriate":true,"classification":"CORRECT|PARTIALLY_CORRECT|INCORRECT|NEEDS_CLARIFICATION|OFF_TOPIC|CONCEPTUAL_CONFUSION","correctnessScore":78,"conceptualScore":76,"relevanceScore":88,"clarityScore":82,"feedback":"Clear explanation of REST data flow.","evaluationExplanation":"Rubric match on technical accuracy and clarity.","missingConcepts":"Error handling","detectedGaps":"None","mistakes":"None","decision":"ASK_DEEPER|CLARIFY|GIVE_HINT|MOVE_TOPIC","explanationText":"","aiReply":"Good walkthrough of how the backend and frontend connect.","nextQuestion":"How would you handle missing or invalid data from that API?","nextTopic":"Edge Cases & Reliability","expectedConcepts":"Validation, error handling","newSummary":"Candidate knows Java, Spring Boot, React, MySQL and explained their REST API flow clearly."}
                 """
                 .formatted(
                         nonBlank(company, "Intervexa"),
@@ -568,16 +702,17 @@ public class AdaptiveInterviewService {
                         progressionRule);
 
         String user = "Role: " + nonBlank(jobRole, "SDE")
-                + " | Known: " + truncate(String.valueOf(knowledgeProfile.get("knownConcepts")), 120)
-                + (hasResumeCtx ? "\nResume Excerpts:\n" + truncate(resumeRagContext, 520) : "")
-                + (compactHistory.length() > 0 ? "\nPrior Conversation (use for context & do NOT repeat):\n" + compactHistory : "")
-                + "\nCurrent Q (" + nonBlank(questionTopic, interviewType) + "): " + truncate(questionText, 260)
-                + "\nCandidate Spoken A (" + wordCount + "w): " + truncate(ans, 950)
-                + (shouldWrapUp ? "\nFINAL turn: wrap up politely in aiReply and set nextQuestion to empty string."
-                        : "\nAcknowledge in aiReply (NO question marks!). Put ONE distinct new question in nextQuestion.");
+                + " | Known: " + truncate(String.valueOf(knowledgeProfile.get("knownConcepts")), 160)
+                + (!prevSummary.isEmpty() ? "\nSession Summary So Far:\n" + truncate(prevSummary, 600) : "")
+                + (hasResumeCtx ? "\nResume Excerpts:\n" + truncate(resumeRagContext, 680) : "")
+                + (compactHistory.length() > 0 ? "\nRecent Context (avoid repeating):\n" + compactHistory : "")
+                + "\nCurrent Q (" + nonBlank(questionTopic, interviewType) + "): " + truncate(questionText, 300)
+                + "\nCandidate Spoken A (" + wordCount + "w): " + truncate(ans, 1200)
+                + (shouldWrapUp ? "\nFINAL turn: wrap up politely in aiReply, update newSummary, and set nextQuestion to empty string."
+                        : "\nUpdate newSummary cleanly, react in aiReply (NO question marks!), and put ONE distinct new question in nextQuestion.");
 
         try {
-            Map<String, Object> json = ollama.chatJson(system, user, 0.45, 480);
+            Map<String, Object> json = ollama.chatJson(system, user, 0.35, 640);
 
             String cls = normalizeClassification(String.valueOf(json.getOrDefault("classification", CLS_PARTIAL)));
             double corr = clamp(toDouble(json.get("correctnessScore"), 55.0), 0.0, 100.0);
@@ -585,8 +720,10 @@ public class AdaptiveInterviewService {
             double rel = clamp(toDouble(json.get("relevanceScore"), 65.0), 0.0, 100.0);
             double clar = clamp(toDouble(json.get("clarityScore"), wordCount >= 12 ? 75.0 : 50.0), 0.0, 100.0);
 
-            // Strict deterministic guard against 1.7B inflating scores on tiny /
-            // non-substantive replies
+            boolean modelSaysIntroOk = !Boolean.FALSE.equals(json.get("introAppropriate"))
+                    && !"false".equalsIgnoreCase(String.valueOf(json.get("introAppropriate")));
+
+            // Strict deterministic guard against inflating scores on tiny / non-substantive replies
             if (wordCount < 4 && !CLS_UNKNOWN.equals(cls)) {
                 cls = CLS_NEEDS_CLARIFICATION;
                 rel = Math.min(rel, 35.0);
@@ -603,6 +740,27 @@ public class AdaptiveInterviewService {
             if (offTopic) {
                 cls = CLS_OFF_TOPIC;
             }
+
+            // Intro Gate check (Q1)
+            if (isIntroTurn && (!modelSaysIntroOk || offTopic || rel < 40.0)) {
+                int warnCount = offTopic ? incrementOffTopicWarning(knowledgeProfile) : getOffTopicWarningCount(knowledgeProfile);
+                String retryReply = offTopic
+                        ? "Warning " + warnCount + "/3: That is not related to your interview introduction. Please briefly introduce yourself, or use Repeat Intro or Skip Intro below."
+                        : "That doesn't seem like an appropriate introduction yet. Please briefly share your name, background, and key skills — or use Repeat Intro or Skip Intro below.";
+                Map<String, Object> eval = buildEvalMap(
+                        null, null, rel, null, null, offTopic ? CLS_OFF_TOPIC : CLS_NEEDS_CLARIFICATION,
+                        nonBlank(json.get("feedback"), "Please share a brief self-introduction (name, study/role, and skills) or click Skip Intro below."),
+                        "Introduction gate kept Q1 active because the response was not an appropriate self-introduction.",
+                        "Name/background, core skills, key project or experience",
+                        "None",
+                        offTopic ? "Off-topic response during introduction" : "Inappropriate or incomplete introduction",
+                        retryReply, EvaluationDecision.CLARIFY.name(), weights, true);
+                return buildTurnResult(eval, retryReply, isLearningMode, true, "", "",
+                        nonBlank(questionTopic, "Introduction & Warm-Up"), nonBlank(questionType, "HR / Behavioral"),
+                        nonBlank(expectedConcepts, "Name/background, core skills, key project"), currentDifficulty,
+                        "INTERVIEW_INTRO", false, knowledgeProfile, "ollama:" + ollama.getModel(), prevSummary, true);
+            }
+
             double weighted = Math.round(((corr * weights.get("correctness"))
                     + (conc * weights.get("conceptual"))
                     + (rel * weights.get("relevance"))
@@ -636,8 +794,7 @@ public class AdaptiveInterviewService {
                 decision = offTopic ? EvaluationDecision.CLARIFY : EvaluationDecision.MOVE_TOPIC;
             }
 
-            // Never show rubric criticism ("The candidate's answer is vague...") inside
-            // Simple Explanation!
+            // Never show rubric criticism ("The candidate's answer is vague...") inside Simple Explanation!
             String rawExp = safe(json.get("explanationText")).trim();
             boolean looksLikeCriticism = rawExp.toLowerCase(Locale.ROOT)
                     .matches("^(the candidate|your answer|candidate|this answer|answer is).*");
@@ -648,21 +805,32 @@ public class AdaptiveInterviewService {
 
             String aiReply;
             String nextQuestion;
+            String nextRollingSummary;
             String nextTopic = nonBlank(json.get("nextTopic"),
                     hasResumeCtx && isIntroTurn ? "Resume Project Walkthrough" : questionTopic);
             String nextQType = nonBlank(json.get("nextQuestionType"), hasResumeCtx ? "Resume Project" : questionType);
             String nextExpected = nonBlank(json.get("expectedConcepts"), "Core concept & example");
 
             if (offTopic) {
-                aiReply = nonBlank(json.get("aiReply"),
-                        "That doesn't seem related to our interview question. Let's stay focused — could you answer: "
-                                + questionText);
+                int warnCount = incrementOffTopicWarning(knowledgeProfile);
+                aiReply = buildOffTopicWarningReply(warnCount, questionText);
                 nextQuestion = "";
                 nextQType = "Redirect";
+                nextRollingSummary = prevSummary; // Keep previous DB summary clean!
             } else {
                 String rawReply = nonBlank(json.get("aiReply"), isIntroTurn
                         ? "Thank you for the great introduction! It's nice to meet you."
                         : "Thank you for explaining that.");
+                String modelSummary = nonBlank(json.get("newSummary"), "");
+                if (!modelSummary.isEmpty()) {
+                    nextRollingSummary = truncate(modelSummary, 550);
+                } else {
+                    String digestNote = nonBlank(questionTopic, interviewType) + " (" + cls.replace("_", " ") + ", " + Math.round(weighted) + "%)";
+                    nextRollingSummary = isIntroTurn
+                            ? "Candidate introduced background: " + truncate(ans, 220) + "."
+                            : mergeSummary(prevSummary, digestNote + " — " + truncate(safe(json.get("feedback")), 140));
+                }
+
                 if (shouldWrapUp) {
                     aiReply = rawReply;
                     nextQuestion = "";
@@ -705,7 +873,7 @@ public class AdaptiveInterviewService {
             return buildTurnResult(eval, aiReply, isLearningMode, offTopic, explanation, nextQuestion,
                     nextTopic, nextQType, nextExpected, nextDiff,
                     offTopic ? "ADAPTIVE_FOLLOW_UP" : (hasResumeCtx ? "RESUME_RAG" : "AI_GENERATED_COMPANY_STYLE"),
-                    shouldWrapUp && !offTopic, knowledgeProfile, "ollama:" + ollama.getModel());
+                    shouldWrapUp && !offTopic, knowledgeProfile, "ollama:" + ollama.getModel(), nextRollingSummary, false);
         } catch (Exception e) {
             // Clean deterministic offline fallback (never breaks interview!)
             boolean brief = wordCount < 6;
@@ -721,6 +889,8 @@ public class AdaptiveInterviewService {
                     : pickNonDuplicateQuestion(step.nextSimpleQuestion(), askedQuestions, knowledgeProfile);
             if (!nextQ.isEmpty())
                 addAskedQuestion(knowledgeProfile, nextQ);
+            String updatedSummary = mergeSummary(prevSummary,
+                    nonBlank(questionTopic, interviewType) + " answered (" + Math.round(weighted) + "% fallback score).");
             Map<String, Object> eval = buildEvalMap(
                     score, score, 78.0, brief ? 50.0 : 75.0, weighted, cls,
                     "AI mentor is temporarily busy — switched to guided fallback question. Your progress is saved.",
@@ -731,7 +901,7 @@ public class AdaptiveInterviewService {
                     aiReply, EvaluationDecision.MOVE_TOPIC.name(), weights, false);
             return buildTurnResult(eval, aiReply, isLearningMode, false, "", nextQ,
                     step.nextSimpleTopic(), "Foundational", step.expectedConcepts(), currentDifficulty,
-                    "CURATED_TOPIC", shouldWrapUp, knowledgeProfile, "fallback:ollama-offline");
+                    "CURATED_TOPIC", shouldWrapUp, knowledgeProfile, "fallback:ollama-offline", updatedSummary, false);
         }
     }
 
@@ -760,7 +930,7 @@ public class AdaptiveInterviewService {
 
         List<String> asked = getAskedQuestions(knowledgeProfile);
         try {
-            Map<String, Object> json = ollama.chatJson(system, user, 0.55, 420);
+            Map<String, Object> json = ollama.chatJson(system, user, 0.40, 480);
             String aiReply = nonBlank(json.get("aiReply"),
                     "That's completely fine! Let's step back and build the foundation first.");
             String exp = nonBlank(json.get("explanation"), step.simpleExplanation());
@@ -1081,7 +1251,8 @@ public class AdaptiveInterviewService {
             Map<String, Object> eval, String aiReply, boolean isLearningMode, boolean offTopic,
             String explanation, String nextQuestion, String nextTopic, String nextQType,
             String expectedConcepts, DifficultyLevel nextDiff, String nextSource,
-            boolean completed, Map<String, Object> knowledgeProfile, String modelSource) {
+            boolean completed, Map<String, Object> knowledgeProfile, String modelSource,
+            String rollingSummary, boolean introRetryRequired) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("evaluation", eval);
         out.put("aiReply", aiReply);
@@ -1097,7 +1268,51 @@ public class AdaptiveInterviewService {
         out.put("completed", completed);
         out.put("knowledgeProfile", knowledgeProfile);
         out.put("source", modelSource);
+        out.put("rollingSummary", safe(rollingSummary));
+        out.put("introRetryRequired", introRetryRequired);
+        out.put("offTopicWarningCount", getOffTopicWarningCount(knowledgeProfile));
         return out;
+    }
+
+    public int getOffTopicWarningCount(Map<String, Object> profile) {
+        if (profile == null) return 0;
+        Object val = profile.get("offTopicWarnings");
+        if (val instanceof Number n) return n.intValue();
+        try {
+            return val == null ? 0 : Integer.parseInt(String.valueOf(val));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private int incrementOffTopicWarning(Map<String, Object> profile) {
+        int next = getOffTopicWarningCount(profile) + 1;
+        profile.put("offTopicWarnings", next);
+        return next;
+    }
+
+    private boolean isObviouslyBadIntro(String ans, int wordCount, boolean matchesOffTopicFast) {
+        if (matchesOffTopicFast) return true;
+        if (ans == null || ans.isBlank()) return true;
+        if (GREETING_ONLY_INTRO.matcher(ans.trim()).matches()) return true;
+        return wordCount < 4;
+    }
+
+    private String buildOffTopicWarningReply(int warnCount, String questionText) {
+        String prefix = warnCount >= 3
+                ? "Warning " + warnCount + "/3 (Final Reminder): Please stop asking unrelated questions — this mock interview stays strictly on interview topics. "
+                : "Warning " + warnCount + "/3: That is not related to our interview. Please stay focused and answer: ";
+        return warnCount >= 3 ? prefix + "Let's return to the question: " + safe(questionText) : prefix + safe(questionText);
+    }
+
+    private String mergeSummary(String previousSummary, String addition) {
+        String prev = safe(previousSummary).trim();
+        String add = safe(addition).trim();
+        if (prev.isEmpty()) return truncate(add, 550);
+        if (add.isEmpty()) return truncate(prev, 550);
+        String combined = prev + " | " + add;
+        if (combined.length() <= 550) return combined;
+        return combined.substring(combined.length() - 550);
     }
 
     private static Map<String, PrerequisiteStep> buildPrerequisiteLadder() {

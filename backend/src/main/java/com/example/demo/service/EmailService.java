@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -102,7 +103,7 @@ public class EmailService {
         sendHtmlEmailStrict(normalizedEmail, subject, html);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = ResponseStatusException.class)
     public void verifyOtp(String email, String purpose, String code) {
         String normalizedEmail = email.trim().toLowerCase();
         String trimmedCode = code == null ? "" : code.trim();
@@ -120,29 +121,38 @@ public class EmailService {
 
         if (record.getExpiresAt().isBefore(LocalDateTime.now())) {
             record.setUsed(true);
-            emailOtpRepository.save(record);
+            emailOtpRepository.saveAndFlush(record);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Verification code has expired. Please request a new one.");
         }
 
         if (record.getAttempts() >= MAX_OTP_ATTEMPTS) {
             record.setUsed(true);
-            emailOtpRepository.save(record);
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many incorrect attempts. Please request a new code.");
+            emailOtpRepository.saveAndFlush(record);
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Maximum 5 incorrect attempts reached. Redirecting to home page.");
         }
 
         String candidateHash = cryptoService.hmacSha256Hex(normalizedEmail + ":" + purpose + ":" + trimmedCode);
         if (!candidateHash.equals(record.getOtpHash())) {
-            record.setAttempts(record.getAttempts() + 1);
-            emailOtpRepository.save(record);
-            int remaining = MAX_OTP_ATTEMPTS - record.getAttempts();
+            int nextAttempts = record.getAttempts() + 1;
+            record.setAttempts(nextAttempts);
+            int remaining = MAX_OTP_ATTEMPTS - nextAttempts;
+            if (remaining <= 0) {
+                record.setUsed(true);
+                emailOtpRepository.saveAndFlush(record);
+                throw new ResponseStatusException(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "Maximum 5 incorrect attempts reached. Redirecting to home page."
+                );
+            }
+            emailOtpRepository.saveAndFlush(record);
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
-                    "Incorrect verification code. " + Math.max(remaining, 0) + " attempt(s) remaining."
+                    "Incorrect verification code. " + remaining + " attempt(s) remaining."
             );
         }
 
         record.setUsed(true);
-        emailOtpRepository.save(record);
+        emailOtpRepository.saveAndFlush(record);
     }
 
     public void sendLoginAlertAsync(String email, String userName) {
